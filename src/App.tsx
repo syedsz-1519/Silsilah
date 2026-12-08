@@ -1,8 +1,11 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  Box,
   Cloud,
+  Film,
   Grid,
   LayoutDashboard,
+  MessageSquare,
   Moon,
   PenTool,
   ShieldCheck,
@@ -25,6 +28,8 @@ import { CloudReelsDrawer } from './components/CloudReelsDrawer';
 import { ExportStudioModal } from './components/ExportStudioModal';
 import { HomeView } from './components/HomeView';
 import { LeftAssetPanel } from './components/LeftAssetPanel';
+import { LiveAndChatView } from './components/LiveAndChatView';
+import { MediaLabView } from './components/MediaLabView';
 import { QAChecklistModal } from './components/QAChecklistModal';
 import { RightInspector } from './components/RightInspector';
 import { SplitScreenStudio } from './components/SplitScreenStudio';
@@ -32,6 +37,7 @@ import { StudioHeader } from './components/StudioHeader';
 import { TemplateGalleryModal } from './components/TemplateGalleryModal';
 import { TemplateLibraryView } from './components/TemplateLibraryView';
 import { ToastContainer } from './components/ToastContainer';
+import { Worlds3DView } from './components/Worlds3DView';
 import {
   buildProjectFromGSAPPreset,
   GSAP_PRESET_TEMPLATES,
@@ -69,11 +75,20 @@ const THEME_MODE_STORAGE_KEY = 'deentech_animator_ui_theme_v1';
 
 type StudioWorkspaceMode = 'broadcast' | 'storyboard' | 'gsap';
 type MobilePane = 'stage' | 'layers' | 'inspector' | 'timeline';
-type AppNavTab = 'home' | 'templates' | 'editor' | 'advanced';
+type AppNavTab =
+  | 'home'
+  | 'templates'
+  | 'editor'
+  | 'medialab'
+  | 'worlds'
+  | 'livechat'
+  | 'advanced';
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<AppNavTab>('home');
+  const [genieSeedImageUrl, setGenieSeedImageUrl] = useState<string | null>(null);
   const patchReelConfig = useReelStore((s) => s.patchConfig);
+  const addToast = useReelStore((s) => s.addToast);
   const [uiTheme, setUiTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem(THEME_MODE_STORAGE_KEY);
@@ -698,30 +713,68 @@ export default function App() {
       ? project.musicTrack
       : null;
 
+  const handleBridgeImageToReel = useCallback(
+    (dataUrl: string) => {
+      patchReelConfig({ customAvatarDataUrl: dataUrl });
+      addToast({
+        kind: 'success',
+        title: 'Applied image to Reel Studio',
+        message: 'Visual loaded into Reel Studio character & stage overlay.',
+      });
+      setActiveNav('editor');
+    },
+    [addToast, patchReelConfig],
+  );
+
+  const handleBridgeScriptToReel = useCallback(
+    (payload: { prompt: string; headline: string; subtitle: string }) => {
+      patchReelConfig({
+        prompt: payload.prompt,
+        headline: payload.headline,
+        subtitle: payload.subtitle,
+      });
+      addToast({
+        kind: 'success',
+        title: 'Script loaded in Reel Studio',
+        message: 'Headline, subtitle, and prompt updated.',
+      });
+      setActiveNav('editor');
+    },
+    [addToast, patchReelConfig],
+  );
+
+  const handleBridgeImageToGenie = useCallback((dataUrl: string) => {
+    setGenieSeedImageUrl(dataUrl);
+    setActiveNav('worlds');
+  }, []);
+
   const NAV_ITEMS: { id: AppNavTab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'home', label: 'Home', icon: LayoutDashboard },
-    { id: 'templates', label: 'Templates (1k+)', icon: Grid },
-    { id: 'editor', label: 'Studio Editor', icon: PenTool },
-    { id: 'advanced', label: 'Advanced IDE', icon: SlidersHorizontal },
+    { id: 'templates', label: 'Templates', icon: Grid },
+    { id: 'editor', label: 'Reel Studio', icon: PenTool },
+    { id: 'medialab', label: 'AI Lab', icon: Film },
+    { id: 'worlds', label: '3D Worlds', icon: Box },
+    { id: 'livechat', label: 'Live & Chat', icon: MessageSquare },
+    { id: 'advanced', label: 'IDE', icon: SlidersHorizontal },
   ];
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F9FAFB] text-[#111827] dark:bg-[#020617] dark:text-[#E3E1EB]">
-      {/* Minimalist Top Bar for SaaS Navigation */}
+      {/* Minimalist Top Bar for Silsilah Studio Navigation */}
       <header className="sticky top-0 z-50 border-b border-zinc-200 bg-white/85 px-4 py-2.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/85">
         <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-3">
           {/* Left: Brand Wordmark */}
           <button
             type="button"
             onClick={() => setActiveNav('home')}
-            className="flex cursor-pointer items-center gap-2.5 text-left"
+            className="flex shrink-0 cursor-pointer items-center gap-2.5 text-left whitespace-nowrap"
           >
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-amber-400 text-slate-950 shadow-sm">
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
               <span className="block text-sm font-bold tracking-tight text-zinc-900 dark:text-white">
-                DeenTech Studio
+                Silsilah Studio
               </span>
               <span className="block font-code text-[10px] text-emerald-600 dark:text-emerald-400">
                 @deen.and.tech
@@ -729,10 +782,10 @@ export default function App() {
             </div>
           </button>
 
-          {/* Center: Clean Minimalist Nav Links */}
+          {/* Center: Clean Minimalist Single-Line Nav Links */}
           <nav
             aria-label="Primary studio navigation"
-            className="hidden items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-100/80 p-1 md:flex dark:border-slate-800 dark:bg-slate-900/90"
+            className="hidden items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-100/80 p-1 lg:flex dark:border-slate-800 dark:bg-slate-900/90"
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -742,7 +795,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveNav(item.id)}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
                     active
                       ? 'bg-white text-emerald-700 shadow-xs dark:bg-emerald-500 dark:text-slate-950'
                       : 'text-zinc-600 hover:text-zinc-900 dark:text-slate-300 dark:hover:text-white'
@@ -756,21 +809,21 @@ export default function App() {
           </nav>
 
           {/* Right: Actions + Light/Dark Theme Toggle */}
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setCloudReelsOpen(true)}
-              className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 sm:inline-flex dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 sm:inline-flex whitespace-nowrap dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Cloud className="h-3.5 w-3.5 text-emerald-500" />
-              <span>Cloud Reels</span>
+              <span>Cloud</span>
             </button>
 
             <button
               type="button"
               onClick={() => setQaOpen(true)}
               aria-label="Quality assurance check"
-              className="hidden cursor-pointer items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 lg:inline-flex dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="hidden cursor-pointer items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 xl:inline-flex whitespace-nowrap dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-amber-500" />
               <span>QA</span>
@@ -782,7 +835,7 @@ export default function App() {
                 setUiTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
               }
               aria-label={`Switch to ${uiTheme === 'dark' ? 'light' : 'dark'} theme`}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 whitespace-nowrap dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               {uiTheme === 'dark' ? (
                 <Sun className="h-3.5 w-3.5 text-amber-400" />
@@ -798,7 +851,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveNav('editor')}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 whitespace-nowrap dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
               >
                 <Wand2 className="h-3.5 w-3.5" />
                 <span>Open Studio</span>
@@ -807,8 +860,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Nav Strip */}
-        <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl border border-zinc-200 bg-zinc-100 p-1 md:hidden dark:border-slate-800 dark:bg-slate-900">
+        {/* Mobile / Tablet Scrollable Nav Strip */}
+        <div className="mt-2 flex gap-1 overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-100 p-1 lg:hidden dark:border-slate-800 dark:bg-slate-900">
           {NAV_ITEMS.map((item) => {
             const active = activeNav === item.id;
             return (
@@ -816,13 +869,13 @@ export default function App() {
                 key={`mob-${item.id}`}
                 type="button"
                 onClick={() => setActiveNav(item.id)}
-                className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                className={`shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition whitespace-nowrap ${
                   active
                     ? 'bg-white text-emerald-700 shadow-xs dark:bg-emerald-500 dark:text-slate-950'
                     : 'text-zinc-600 dark:text-slate-300'
                 }`}
               >
-                {item.label.split(' ')[0]}
+                {item.label}
               </button>
             );
           })}
@@ -834,6 +887,9 @@ export default function App() {
           <HomeView
             onOpenEditor={() => setActiveNav('editor')}
             onBrowseTemplates={() => setActiveNav('templates')}
+            onOpenMediaLab={() => setActiveNav('medialab')}
+            onOpenWorlds={() => setActiveNav('worlds')}
+            onOpenLiveChat={() => setActiveNav('livechat')}
           />
         </main>
       )}
@@ -851,6 +907,36 @@ export default function App() {
           ffmpegAvailable={ffmpegAvailable}
           onOpenCloudReels={() => setCloudReelsOpen(true)}
         />
+      )}
+
+      {activeNav === 'medialab' && (
+        <main className="flex-1">
+          <MediaLabView
+            user={firebaseUser}
+            onSendImageToReel={handleBridgeImageToReel}
+            onSendImageToGenie={handleBridgeImageToGenie}
+            onSendScriptToReel={handleBridgeScriptToReel}
+          />
+        </main>
+      )}
+
+      {activeNav === 'worlds' && (
+        <main className="flex-1">
+          <Worlds3DView
+            externalSeedDataUrl={genieSeedImageUrl}
+            onClearExternalSeed={() => setGenieSeedImageUrl(null)}
+            onSendImageToReel={handleBridgeImageToReel}
+          />
+        </main>
+      )}
+
+      {activeNav === 'livechat' && (
+        <main className="flex-1">
+          <LiveAndChatView
+            user={firebaseUser}
+            onSendScriptToReel={handleBridgeScriptToReel}
+          />
+        </main>
       )}
 
       {activeNav === 'advanced' && (

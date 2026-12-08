@@ -19,24 +19,18 @@ import {
   writeProceduralWhooshWav,
   type BgmMood,
 } from './server/audioSynth';
+import { createGeminiClients, createGeminiHubRouter } from './server/geminiHub';
+import { attachLiveWsBridge } from './server/liveWsBridge';
 
-const geminiAi = process.env.GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    })
-  : null;
+const geminiClients = createGeminiClients();
+const geminiAi = geminiClients.ai;
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
-const RENDER_BASE_DIR = path.resolve(os.tmpdir(), 'deentech-animator-renders');
+const RENDER_BASE_DIR = path.resolve(os.tmpdir(), 'silsilah-studio-renders');
 fs.mkdirSync(RENDER_BASE_DIR, { recursive: true });
 
 const UUID_REGEX =
@@ -486,6 +480,7 @@ setInterval(() => {
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
+  app.use('/api/ai', createGeminiHubRouter(geminiClients));
 
   app.get('/api/render/capabilities', async (_req, res) => {
     const ffmpegAvailable = await checkFFmpegAvailable();
@@ -690,7 +685,7 @@ Refine the user's rough idea into concise, inspiring copy:
         contents: `Create a structured 9:16 Islamic-Tech Instagram Reel animation spec for this prompt:\n"${prompt}"`,
         config: {
           seed,
-          systemInstruction: `You are an expert Motion Graphics Director for DeenTech Animator (9:16 vertical Instagram Reels).
+          systemInstruction: `You are an expert Motion Graphics Director for Silsilah Studio (9:16 vertical Instagram Reels).
 Choose the single best templateId from: "digital-scholar", "ayah-algorithm", "halal-tech-stack", "masjid-future", or "prompt-to-reel".
 Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authentic Arabic text with proper diacritics (tashkeel), a consistent character profile tied to seed ${seed}, and an ordered GSAP animationSequence.`,
           responseMimeType: 'application/json',
@@ -1149,7 +1144,7 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
       res.status(404).json({ error: 'Rendered media not found' });
       return;
     }
-    res.download(outputFile, `deentech-reel-${jobId.slice(0, 8)}.${ext}`);
+    res.download(outputFile, `silsilah-reel-${jobId.slice(0, 8)}.${ext}`);
   });
 
   if (process.env.NODE_ENV === 'production') {
@@ -1166,12 +1161,13 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`DeenTech Animator server running at http://0.0.0.0:${PORT}`);
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Silsilah Studio server running at http://0.0.0.0:${PORT}`);
   });
+  attachLiveWsBridge(httpServer, geminiClients.liveAi);
 }
 
 createApp().catch((err) => {
-  console.error('Failed to start DeenTech Animator server:', err);
+  console.error('Failed to start Silsilah Studio server:', err);
   process.exit(1);
 });

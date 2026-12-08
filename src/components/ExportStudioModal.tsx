@@ -218,7 +218,7 @@ export function ExportStudioModal({
       project.name
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') || 'deentech-reel';
+        .replace(/^-|-$/g, '') || 'silsilah-reel';
 
     setProgress({
       status: 'done',

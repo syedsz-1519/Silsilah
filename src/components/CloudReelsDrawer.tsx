@@ -175,7 +175,7 @@ export function CloudReelsDrawer({
                 Cloud Reels Library
               </h2>
               <p className="text-[11px] text-[#444653] dark:text-[#C5C5D5]">
-                Save and sync DeenTech 9:16 templates across sessions
+                Save and sync Silsilah 9:16 templates across sessions
               </p>
             </div>
           </div>

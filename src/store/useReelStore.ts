@@ -236,7 +236,7 @@ export const useReelStore = create<ReelStoreState>()(
               ? {
                   previewUrl: entry.previewUrl,
                   downloadUrl: entry.downloadUrl,
-                  filename: entry.filename || 'deen-tech-reel.mp4',
+                  filename: entry.filename || 'silsilah-reel.mp4',
                   fileSizeBytes: entry.fileSizeBytes || 0,
                   codecLabel: entry.codecLabel || 'H.264 60fps',
                 }

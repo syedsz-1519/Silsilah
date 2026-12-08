@@ -55,7 +55,7 @@
     },
     "CloudReel": {
       "title": "Cloud Reel Project",
-      "description": "Saved DeenTech 9:16 Reel preset and stage configuration.",
+      "description": "Saved Silsilah Studio 9:16 Reel preset and stage configuration.",
       "type": "object",
       "properties": {
         "id": {
@@ -220,6 +220,226 @@
         "accentSecondary",
         "createdAt"
       ]
+    },
+    "ChatThread": {
+      "title": "Grounded Chat Thread",
+      "description": "Multi-turn Silsilah AI assistant thread metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "modelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "useSearchGrounding": {
+          "type": "boolean"
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "modelId",
+        "useSearchGrounding",
+        "lastMessagePreview",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "Grounded Chat Message",
+      "description": "Individual message inside a user-owned chat thread subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "modelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "threadId", "role", "text", "modelId", "createdAt"]
+    },
+    "ResearchReport": {
+      "title": "Deep Research Report",
+      "description": "Autonomous research session and final citation-backed synthesis.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "interactionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planning", "in_progress", "completed", "failed"]
+        },
+        "reportMarkdown": {
+          "type": "string",
+          "maxLength": 40000
+        },
+        "summaryText": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "topic",
+        "interactionId",
+        "status",
+        "reportMarkdown",
+        "summaryText",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaGeneration": {
+      "title": "Media Generation Metadata",
+      "description": "Metadata log for user-created images, videos, transcripts, and 3D world presets.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "modality": {
+          "type": "string",
+          "enum": ["image", "video", "world_preset", "transcript"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        },
+        "aspectRatio": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "modelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "modality",
+        "title",
+        "prompt",
+        "aspectRatio",
+        "modelId",
+        "notes",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -238,6 +458,22 @@
     "/users/{userId}/brandThemes/{brandId}": {
       "schema": { "$ref": "#/entities/BrandTheme" },
       "description": "User-owned custom brand color palettes."
+    },
+    "/users/{userId}/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "User-owned grounded Gemini chat thread metadata."
+    },
+    "/users/{userId}/chatThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user-owned chat thread."
+    },
+    "/users/{userId}/researchReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ResearchReport" },
+      "description": "User-owned autonomous Deep Research reports."
+    },
+    "/users/{userId}/mediaGenerations/{genId}": {
+      "schema": { "$ref": "#/entities/MediaGeneration" },
+      "description": "User-owned metadata records for generated media, transcripts, and 3D worlds."
     }
   }
 }

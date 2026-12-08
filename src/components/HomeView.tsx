@@ -1,4 +1,12 @@
-import { ArrowRight, Loader2, Sparkles, Wand2 } from 'lucide-react';
+import {
+  ArrowRight,
+  Box,
+  Film,
+  Loader2,
+  MessageSquare,
+  PenTool,
+  Wand2,
+} from 'lucide-react';
 import { useState } from 'react';
 import { GSAP_PRESET_TEMPLATES } from '../data/gsapTemplates';
 import { useReelStore } from '../store/useReelStore';
@@ -6,6 +14,9 @@ import { useReelStore } from '../store/useReelStore';
 interface HomeViewProps {
   onOpenEditor: (autoGenerate?: boolean) => void;
   onBrowseTemplates: () => void;
+  onOpenMediaLab?: () => void;
+  onOpenWorlds?: () => void;
+  onOpenLiveChat?: () => void;
 }
 
 const STARTER_PROMPTS = [
@@ -35,7 +46,13 @@ const STARTER_PROMPTS = [
   },
 ];
 
-export function HomeView({ onOpenEditor, onBrowseTemplates }: HomeViewProps) {
+export function HomeView({
+  onOpenEditor,
+  onBrowseTemplates,
+  onOpenMediaLab,
+  onOpenWorlds,
+  onOpenLiveChat,
+}: HomeViewProps) {
   const { prompt, patchConfig, addToast } = useReelStore();
   const [isPreparing, setIsPreparing] = useState(false);
 
@@ -93,28 +110,26 @@ export function HomeView({ onOpenEditor, onBrowseTemplates }: HomeViewProps) {
   };
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-3xl flex-col items-center justify-center px-4 py-12 text-center">
-      <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-        <Sparkles className="h-3.5 w-3.5" />
-        <span>9:16 Broadcast Reel Studio · 60fps · 3-Layer Audio</span>
+    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-4xl flex-col items-center justify-center px-4 py-10 text-center">
+      <div className="mb-3 font-code text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-700 dark:text-emerald-400">
+        Silsilah Studio · @deen.and.tech · Multimodal 9:16 & 3D Hub
       </div>
 
-      <h1 className="text-3xl font-semibold tracking-tight text-zinc-900 sm:text-4xl dark:text-zinc-100">
+      <h1 className="font-headline text-3xl font-semibold tracking-tight text-zinc-900 sm:text-4xl dark:text-zinc-100">
         What should we create today?
       </h1>
       <p className="mt-3 max-w-xl text-sm leading-relaxed text-zinc-500 sm:text-base dark:text-zinc-400">
-        Generate broadcast-ready Islamic-Tech reels with multilingual voiceovers,
-        consistent characters, and 60fps kinetic typography.
+        Produce 60fps 9:16 Islamic-Tech reels, interactive Three.js & Genie 4 worlds, AI research scripts, and live multilingual voiceovers.
       </p>
 
       {/* Claude-Style Centered Prompt Composer */}
-      <div className="relative mt-8 w-full rounded-2xl border border-zinc-200 bg-white p-2 shadow-sm transition focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="relative mt-7 w-full max-w-3xl rounded-2xl border border-zinc-200 bg-white p-2 shadow-sm transition focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 dark:border-zinc-800 dark:bg-zinc-900">
         <textarea
           value={prompt}
           onChange={(e) => patchConfig({ prompt: e.target.value })}
           rows={4}
           placeholder="E.g., A reel explaining how AI helps in Quran memorization, with Scholar Tariq & oud lo-fi audio..."
-          className="w-full resize-none bg-transparent px-3 pt-2 pb-14 text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none sm:text-base dark:text-zinc-100 dark:placeholder:text-zinc-500"
+          className="w-full resize-none bg-transparent px-3 pt-2 pb-12 text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none sm:text-base dark:text-zinc-100 dark:placeholder:text-zinc-500"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 px-2 pt-2.5 pb-1 dark:border-zinc-800">
@@ -123,7 +138,7 @@ export function HomeView({ onOpenEditor, onBrowseTemplates }: HomeViewProps) {
             onClick={onBrowseTemplates}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
-            <span>Browse 1,000+ Templates</span>
+            <span>Browse 1,080+ Templates</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
 
@@ -133,7 +148,7 @@ export function HomeView({ onOpenEditor, onBrowseTemplates }: HomeViewProps) {
               onClick={() => onOpenEditor(false)}
               className="cursor-pointer rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
-              Open Studio Editor
+              Open Reel Studio
             </button>
             <button
               type="button"
@@ -153,7 +168,7 @@ export function HomeView({ onOpenEditor, onBrowseTemplates }: HomeViewProps) {
       </div>
 
       {/* Quick Starter Prompt Chips */}
-      <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
         {STARTER_PROMPTS.map((item) => (
           <button
             key={item.label}
@@ -169,6 +184,65 @@ export function HomeView({ onOpenEditor, onBrowseTemplates }: HomeViewProps) {
             {item.label}
           </button>
         ))}
+      </div>
+
+      {/* Silsilah Hub Modules Grid */}
+      <div className="mt-10 grid w-full grid-cols-1 gap-3 text-left sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => onOpenEditor(false)}
+          className="group cursor-pointer rounded-2xl border border-zinc-200 bg-white p-4 transition hover:border-emerald-500/60 dark:border-zinc-800 dark:bg-zinc-900/80"
+        >
+          <PenTool className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <div className="mt-2.5 text-xs font-bold text-zinc-900 dark:text-zinc-100">
+            9:16 Reel Studio
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+            60fps GSAP stage · FFmpeg CRF 18 · -14 LUFS 3-layer audio.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenMediaLab?.()}
+          className="group cursor-pointer rounded-2xl border border-zinc-200 bg-white p-4 transition hover:border-emerald-500/60 dark:border-zinc-800 dark:bg-zinc-900/80"
+        >
+          <Film className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <div className="mt-2.5 text-xs font-bold text-zinc-900 dark:text-zinc-100">
+            AI Media & Research
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+            Image edit · Omni Flash video · Autonomous Deep Research.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenWorlds?.()}
+          className="group cursor-pointer rounded-2xl border border-zinc-200 bg-white p-4 transition hover:border-emerald-500/60 dark:border-zinc-800 dark:bg-zinc-900/80"
+        >
+          <Box className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <div className="mt-2.5 text-xs font-bold text-zinc-900 dark:text-zinc-100">
+            3D Stages & Genie 4
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+            Astrolabe & Masjid WebGL · WebRTC interactive worlds.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenLiveChat?.()}
+          className="group cursor-pointer rounded-2xl border border-zinc-200 bg-white p-4 transition hover:border-emerald-500/60 dark:border-zinc-800 dark:bg-zinc-900/80"
+        >
+          <MessageSquare className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <div className="mt-2.5 text-xs font-bold text-zinc-900 dark:text-zinc-100">
+            Live Voice & Chat
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+            Live voice · 70+ language translator · Search-grounded chat.
+          </p>
+        </button>
       </div>
     </div>
   );

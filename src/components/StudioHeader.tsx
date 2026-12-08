@@ -37,7 +37,7 @@ export function StudioHeader({
             </svg>
           </div>
           <span className="font-headline text-sm font-bold tracking-tight text-[#1A1B22] dark:text-[#E3E1EB]">
-            DeenTech Animator
+            Silsilah Studio
           </span>
         </div>
 

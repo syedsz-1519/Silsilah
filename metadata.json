@@ -1,6 +1,6 @@
 {
-  "name": "Deen + Tech = Impact",
-  "description": "Interactive 11-scene 9:16 Instagram Reel and companion explorer uniting Islamic values with computer science, AI, and engineering.",
-  "requestFramePermissions": [],
+  "name": "Silsilah Studio — Islamic-Tech AI & 3D Hub",
+  "description": "All-in-one Silsilah Studio (@deen.and.tech) uniting Islamic aesthetics, 9:16 broadcast Reels, 3-layer -14 LUFS audio, Gemini Live voice & translation, Three.js stages, Genie 4 worlds, and Deep Research.",
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -151,6 +151,146 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidChatThread(data, userId, threadId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'title',
+        'modelId',
+        'useSearchGrounding',
+        'lastMessagePreview',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'title',
+        'modelId',
+        'useSearchGrounding',
+        'lastMessagePreview',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == threadId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidStr(data.title, 1, 120) &&
+      isValidStr(data.modelId, 1, 80) &&
+      data.useSearchGrounding is bool &&
+      isValidStr(data.lastMessagePreview, 0, 300) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId, threadId, messageId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'threadId',
+        'role',
+        'text',
+        'modelId',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'threadId',
+        'role',
+        'text',
+        'modelId',
+        'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == messageId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidId(data.threadId) &&
+      data.threadId == threadId &&
+      (data.role == 'user' || data.role == 'assistant') &&
+      isValidStr(data.text, 1, 12000) &&
+      isValidStr(data.modelId, 1, 80) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidResearchReport(data, userId, reportId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'topic',
+        'interactionId',
+        'status',
+        'reportMarkdown',
+        'summaryText',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'topic',
+        'interactionId',
+        'status',
+        'reportMarkdown',
+        'summaryText',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == reportId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidStr(data.topic, 1, 500) &&
+      isValidStr(data.interactionId, 1, 160) &&
+      (data.status == 'planning' || data.status == 'in_progress' || data.status == 'completed' || data.status == 'failed') &&
+      isValidStr(data.reportMarkdown, 0, 40000) &&
+      isValidStr(data.summaryText, 0, 600) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMediaGeneration(data, userId, genId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'modality',
+        'title',
+        'prompt',
+        'aspectRatio',
+        'modelId',
+        'notes',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'modality',
+        'title',
+        'prompt',
+        'aspectRatio',
+        'modelId',
+        'notes',
+        'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == genId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      (data.modality == 'image' || data.modality == 'video' || data.modality == 'world_preset' || data.modality == 'transcript') &&
+      isValidStr(data.title, 1, 160) &&
+      isValidStr(data.prompt, 1, 1200) &&
+      isValidStr(data.aspectRatio, 1, 24) &&
+      isValidStr(data.modelId, 1, 80) &&
+      isValidStr(data.notes, 0, 2000) &&
+      data.createdAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -250,6 +390,108 @@ service cloud.firestore {
             'accentSecondary'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(brandId);
+      }
+
+      match /chatThreads/{threadId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(threadId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(threadId) &&
+          isValidChatThread(incoming(), userId, threadId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(threadId) &&
+          isValidChatThread(incoming(), userId, threadId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'modelId',
+            'useSearchGrounding',
+            'lastMessagePreview',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(threadId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(threadId) &&
+            isValidId(messageId) &&
+            get(/databases/$(database)/documents/users/$(userId)/chatThreads/$(threadId)).data.ownerId == request.auth.uid;
+          allow list: if isOwner(userId) &&
+            isValidId(threadId) &&
+            existing().ownerId == request.auth.uid &&
+            get(/databases/$(database)/documents/users/$(userId)/chatThreads/$(threadId)).data.ownerId == request.auth.uid;
+          allow create: if isOwner(userId) &&
+            isVerified() &&
+            isValidId(userId) &&
+            isValidId(threadId) &&
+            isValidId(messageId) &&
+            isValidChatMessage(incoming(), userId, threadId, messageId) &&
+            incoming().createdAt == request.time &&
+            get(/databases/$(database)/documents/users/$(userId)/chatThreads/$(threadId)).data.ownerId == request.auth.uid;
+          allow update: if false;
+          allow delete: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(threadId) &&
+            isValidId(messageId) &&
+            get(/databases/$(database)/documents/users/$(userId)/chatThreads/$(threadId)).data.ownerId == request.auth.uid;
+        }
+      }
+
+      match /researchReports/{reportId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(reportId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(reportId) &&
+          isValidResearchReport(incoming(), userId, reportId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(reportId) &&
+          existing().status != 'completed' &&
+          existing().status != 'failed' &&
+          isValidResearchReport(incoming(), userId, reportId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'interactionId',
+            'status',
+            'reportMarkdown',
+            'summaryText',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(reportId);
+      }
+
+      match /mediaGenerations/{genId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(genId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(genId) &&
+          isValidMediaGeneration(incoming(), userId, genId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(genId);
       }
     }
   }

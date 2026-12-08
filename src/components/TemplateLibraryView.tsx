@@ -1,4 +1,4 @@
-import { ArrowUpRight, Search } from 'lucide-react';
+import { ArrowUpRight, ImagePlus, Loader2, Search, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   GSAP_PRESET_TEMPLATES,
@@ -62,6 +62,7 @@ const TOPIC_VARIATIONS = [
 
 interface LibraryEntry {
   uid: string;
+  semanticKey: string;
   title: string;
   category: string;
   preset: GSAPPresetTemplate;
@@ -87,6 +88,12 @@ export function TemplateLibraryView({
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('All');
   const [visibleCount, setVisibleCount] = useState(24);
+  const [semanticScores, setSemanticScores] = useState<Map<string, number> | null>(
+    null,
+  );
+  const [semanticBusy, setSemanticBusy] = useState(false);
+  const [semanticError, setSemanticError] = useState<string | null>(null);
+  const [refMediaName, setRefMediaName] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Deterministically assemble 1,080+ authentic Islamic-Tech template variations
@@ -95,9 +102,10 @@ export function TemplateLibraryView({
     const items: LibraryEntry[] = [];
     GSAP_PRESET_TEMPLATES.forEach((base) => {
       TOPIC_VARIATIONS.forEach((topic, tIdx) => {
-        STUDIO_CURATED_THEMES.forEach((theme, thIdx) => {
+        STUDIO_CURATED_THEMES.forEach((_theme, thIdx) => {
           items.push({
             uid: `${base.id}-v${tIdx}-t${thIdx}`,
+            semanticKey: `${base.id}-v${tIdx}`,
             title: `${base.name} · ${topic.suffix}`,
             category: base.category,
             preset: {
@@ -118,25 +126,109 @@ export function TemplateLibraryView({
                 : `${topic.headlinePrefix} ${base.name.split(' ')[0]}`,
             arabicText: topic.arabic,
           });
-          void theme;
         });
       });
     });
     return items;
   }, []);
 
+  // Build 216 representative semantic index entries (24 GSAP presets × 9 topics)
+  const semanticIndex = useMemo(() => {
+    const unique = new Map<string, string>();
+    for (const item of catalog) {
+      if (!unique.has(item.semanticKey)) {
+        unique.set(
+          item.semanticKey,
+          `${item.title} | ${item.category} | ${item.preset.description} | ${item.headline}`,
+        );
+      }
+    }
+    return Array.from(unique.entries()).map(([id, text]) => ({ id, text }));
+  }, [catalog]);
+
+  const runSemanticSearch = async (opts?: {
+    mediaBase64?: string;
+    mediaMimeType?: string;
+    mediaName?: string;
+  }) => {
+    const q = search.trim();
+    if (!q && !opts?.mediaBase64) {
+      setSemanticScores(null);
+      return;
+    }
+
+    setSemanticBusy(true);
+    setSemanticError(null);
+    if (opts?.mediaName) setRefMediaName(opts.mediaName);
+
+    try {
+      const resp = await fetch('/api/ai/embeddings/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          queryText: q || undefined,
+          mediaBase64: opts?.mediaBase64,
+          mediaMimeType: opts?.mediaMimeType,
+          items: semanticIndex,
+        }),
+      });
+      const data = (await resp.json()) as {
+        results?: { id: string; score: number }[];
+        error?: string;
+      };
+      if (!resp.ok || !data.results) {
+        throw new Error(data.error || 'Semantic search failed.');
+      }
+      const scoreMap = new Map<string, number>();
+      data.results.forEach((r) => scoreMap.set(r.id, r.score));
+      setSemanticScores(scoreMap);
+      setVisibleCount(24);
+    } catch (err) {
+      setSemanticError(
+        err instanceof Error ? err.message : 'Semantic search failed.',
+      );
+    } finally {
+      setSemanticBusy(false);
+    }
+  };
+
+  const handleUploadQueryMedia = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      void runSemanticSearch({
+        mediaBase64: String(reader.result),
+        mediaMimeType: file.type || 'image/png',
+        mediaName: file.name,
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return catalog.filter((item) => {
+    const baseList = catalog.filter((item) => {
       if (category !== 'All' && item.category !== category) return false;
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        item.headline.toLowerCase().includes(q)
-      );
+      if (!semanticScores && q) {
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q) ||
+          item.headline.toLowerCase().includes(q)
+        );
+      }
+      return true;
     });
-  }, [catalog, category, search]);
+
+    if (semanticScores) {
+      return [...baseList].sort((a, b) => {
+        const sa = semanticScores.get(a.semanticKey) ?? 0;
+        const sb = semanticScores.get(b.semanticKey) ?? 0;
+        return sb - sa;
+      });
+    }
+    return baseList;
+  }, [catalog, category, search, semanticScores]);
 
   const visible = filtered.slice(0, visibleCount);
   const hasMore = visibleCount < filtered.length;
@@ -173,33 +265,86 @@ export function TemplateLibraryView({
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-      <div className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-6 sm:flex-row sm:items-end dark:border-zinc-800">
+      <div className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-6 lg:flex-row lg:items-end dark:border-zinc-800">
         <div>
           <span className="font-code text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-            {catalog.length.toLocaleString()} COMBINATIONS READY
+            {catalog.length.toLocaleString()} SILSILAH COMBINATIONS READY
           </span>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
             Template Library
           </h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Live 9:16 canvas-rendered Islamic-Tech motion presets across 5 themes and 24 GSAP timelines.
+            Keyword or multimodal AI semantic search across 1,080+ Islamic-Tech 9:16 presets.
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setVisibleCount(24);
-            }}
-            placeholder="Search templates or topics..."
-            className="w-full rounded-xl border border-zinc-200 bg-white py-2 pr-3 pl-9 text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                if (!e.target.value.trim() && !refMediaName) {
+                  setSemanticScores(null);
+                }
+                setVisibleCount(24);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void runSemanticSearch();
+              }}
+              placeholder="Search templates or concept..."
+              className="w-full rounded-xl border border-zinc-200 bg-white py-2 pr-3 pl-9 text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+            />
+          </div>
+
+          <button
+            type="button"
+            disabled={semanticBusy || (!search.trim() && !refMediaName)}
+            onClick={() => void runSemanticSearch()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950"
+          >
+            {semanticBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>AI Match</span>
+          </button>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200">
+            <ImagePlus className="h-3.5 w-3.5 text-emerald-500" />
+            <span>Match Image/Audio</span>
+            <input
+              type="file"
+              accept="image/*,audio/*"
+              onChange={handleUploadQueryMedia}
+              className="hidden"
+            />
+          </label>
+
+          {semanticScores && (
+            <button
+              type="button"
+              onClick={() => {
+                setSemanticScores(null);
+                setRefMediaName(null);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-zinc-200 px-2.5 py-2 text-xs text-zinc-500 hover:text-zinc-900 dark:border-zinc-800 dark:text-zinc-400"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Clear AI Rank</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {semanticError && (
+        <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300">
+          {semanticError}
+        </div>
+      )}
 
       {/* Category Filter Strip */}
       <div className="mt-5 flex flex-wrap gap-1.5">
@@ -227,6 +372,7 @@ export function TemplateLibraryView({
         {visible.map((entry) => {
           const theme =
             STUDIO_CURATED_THEMES[entry.themeIdx] ?? STUDIO_CURATED_THEMES[0];
+          const matchScore = semanticScores?.get(entry.semanticKey);
           return (
             <div
               key={entry.uid}
@@ -238,6 +384,11 @@ export function TemplateLibraryView({
                 isSelected={false}
                 onSelect={() => handleUseEntry(entry)}
               />
+              {matchScore !== undefined && (
+                <div className="mt-1.5 w-full truncate text-center font-code text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  {Math.max(1, Math.round(matchScore * 100))}% semantic match
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => handleUseEntry(entry)}
