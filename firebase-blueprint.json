@@ -1,0 +1,243 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Public creator profile metadata without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Creator display name",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile update"
+        }
+      },
+      "required": ["uid", "displayName", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private Info",
+      "description": "Isolated PII record accessible strictly by the account owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account registration"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "CloudReel": {
+      "title": "Cloud Reel Project",
+      "description": "Saved DeenTech 9:16 Reel preset and stage configuration.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Project title",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "templateId": {
+          "type": "string",
+          "description": "Selected GSAP preset identifier",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "engineId": {
+          "type": "string",
+          "description": "Animation engine identifier",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "themeId": {
+          "type": "string",
+          "description": "Theme palette identifier",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Reel duration in seconds"
+        },
+        "headline": {
+          "type": "string",
+          "description": "Primary stage headline",
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Supporting stage subtitle",
+          "maxLength": 300
+        },
+        "arabicText": {
+          "type": "string",
+          "description": "Arabic calligraphy text",
+          "maxLength": 300
+        },
+        "codeSnippet": {
+          "type": "string",
+          "description": "Typewriter or scholar code snippet",
+          "maxLength": 2000
+        },
+        "ctaLabel": {
+          "type": "string",
+          "description": "Call-to-action or handle label",
+          "maxLength": 120
+        },
+        "promptText": {
+          "type": "string",
+          "description": "Optional Prompt-to-Reel source prompt",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "templateId",
+        "engineId",
+        "themeId",
+        "durationSec",
+        "headline",
+        "subtitle",
+        "arabicText",
+        "codeSnippet",
+        "ctaLabel",
+        "promptText",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BrandTheme": {
+      "title": "Custom Brand Theme",
+      "description": "User-saved Islamic-Tech color palette.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Brand palette name",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bgStart": {
+          "type": "string",
+          "description": "Gradient start hex color",
+          "maxLength": 20
+        },
+        "bgEnd": {
+          "type": "string",
+          "description": "Gradient end hex color",
+          "maxLength": 20
+        },
+        "accentPrimary": {
+          "type": "string",
+          "description": "Primary accent hex color",
+          "maxLength": 20
+        },
+        "accentSecondary": {
+          "type": "string",
+          "description": "Secondary accent hex color",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "bgStart",
+        "bgEnd",
+        "accentPrimary",
+        "accentSecondary",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Creator profile root document."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only PII record containing verified email."
+    },
+    "/users/{userId}/reels/{reelId}": {
+      "schema": { "$ref": "#/entities/CloudReel" },
+      "description": "User-owned saved 9:16 Reel configurations."
+    },
+    "/users/{userId}/brandThemes/{brandId}": {
+      "schema": { "$ref": "#/entities/BrandTheme" },
+      "description": "User-owned custom brand color palettes."
+    }
+  }
+}

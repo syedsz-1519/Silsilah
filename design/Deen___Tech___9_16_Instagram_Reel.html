@@ -1,0 +1,1413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deen + Tech = Impact — 9:16 Reel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --primary-start: #667eea;
+      --primary-end: #764ba2;
+      --accent-green: #27ae60;
+      --accent-gold: #f6d365;
+      --text-dark: #2c3e50;
+      --text-white: #ffffff;
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: linear-gradient(155deg, var(--primary-start) 0%, var(--primary-end) 100%);
+      color: var(--text-white);
+      user-select: none;
+    }
+
+    .reel-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 20% 20%, rgba(246, 211, 101, 0.14), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(39, 174, 96, 0.16), transparent 45%),
+        linear-gradient(155deg, var(--primary-start) 0%, var(--primary-end) 100%);
+    }
+
+    /* Subtle Islamic geometric pattern overlay */
+    .geo-pattern {
+      position: absolute;
+      inset: -20%;
+      opacity: 0.085;
+      pointer-events: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1.2'%3E%3Cpolygon points='48,6 60,36 90,48 60,60 48,90 36,60 6,48 36,36'/%3E%3Crect x='22' y='22' width='52' height='52' transform='rotate(45 48 48)'/%3E%3Ccircle cx='48' cy='48' r='12'/%3E%3C/g%3E%3C/svg%3E");
+      background-size: 96px 96px;
+      animation: slowSpin 90s linear infinite;
+    }
+
+    @keyframes slowSpin {
+      from {
+        transform: rotate(0deg) scale(1);
+      }
+      to {
+        transform: rotate(360deg) scale(1.05);
+      }
+    }
+
+    /* Particle Canvas */
+    #particleCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* Top Segmented Reel Progress Bar */
+    .reel-progress {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: grid;
+      grid-template-columns: repeat(11, 1fr);
+      gap: 4px;
+      z-index: 30;
+    }
+
+    .progress-seg {
+      height: 3.5px;
+      background: rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent-gold), #ffffff);
+      border-radius: 999px;
+      transition: width 0.08s linear;
+    }
+
+    /* Top Badge & Timer */
+    .reel-topbar {
+      position: absolute;
+      top: 26px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 30;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: rgba(255, 255, 255, 0.88);
+    }
+
+    .scene-pill {
+      background: rgba(15, 23, 42, 0.35);
+      backdrop-filter: blur(8px);
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .time-pill {
+      font-family: "JetBrains Mono", monospace;
+      background: rgba(15, 23, 42, 0.35);
+      backdrop-filter: blur(8px);
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    /* Safe Zone Container (center 80%) */
+    .safe-zone {
+      position: absolute;
+      inset: 9% 8% 11% 8%;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .scene {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      opacity: 0;
+      transform: translateX(36px) scale(0.96);
+      pointer-events: none;
+      transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .scene.active {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+      pointer-events: auto;
+    }
+
+    .scene.exit {
+      opacity: 0;
+      transform: translateX(-36px) scale(0.96);
+    }
+
+    /* Shared Typography & Elements */
+    .arabic {
+      font-family: "Amiri", serif;
+      direction: rtl;
+      line-height: 1.5;
+    }
+
+    .title-xl {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      text-shadow: 0 6px 24px rgba(15, 23, 42, 0.32);
+    }
+
+    .title-lg {
+      font-size: 25px;
+      font-weight: 800;
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      text-shadow: 0 4px 18px rgba(15, 23, 42, 0.28);
+    }
+
+    .subtitle {
+      font-size: 14px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.9);
+      line-height: 1.45;
+    }
+
+    .gold-text {
+      color: var(--accent-gold);
+    }
+
+    .green-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--accent-green);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 5px 12px;
+      border-radius: 999px;
+      box-shadow: 0 6px 18px rgba(39, 174, 96, 0.38);
+      margin-bottom: 12px;
+    }
+
+    /* Kinetic word animation */
+    .kw {
+      display: inline-block;
+      opacity: 0;
+      transform: translateY(14px) scale(0.92);
+    }
+
+    .scene.active .kw {
+      animation: wordPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes wordPop {
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    /* Scene 1: Title Card */
+    .merge-emblem {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 18px;
+    }
+
+    .merge-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 2px solid rgba(246, 211, 101, 0.55);
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04));
+      backdrop-filter: blur(8px);
+      animation: pulseGlow 2.2s ease-in-out infinite;
+    }
+
+    .merge-icons {
+      position: relative;
+      font-size: 42px;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .scene.active .icon-left {
+      animation: mergeLeft 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .scene.active .icon-right {
+      animation: mergeRight 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes mergeLeft {
+      0% {
+        transform: translateX(-28px) scale(0.7);
+        opacity: 0;
+      }
+      100% {
+        transform: translateX(4px) scale(1);
+        opacity: 1;
+      }
+    }
+
+    @keyframes mergeRight {
+      0% {
+        transform: translateX(28px) scale(0.7);
+        opacity: 0;
+      }
+      100% {
+        transform: translateX(-4px) scale(1);
+        opacity: 1;
+      }
+    }
+
+    @keyframes pulseGlow {
+      0%,
+      100% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(246, 211, 101, 0.45);
+      }
+      50% {
+        transform: scale(1.06);
+        box-shadow: 0 0 28px 6px rgba(246, 211, 101, 0.3);
+      }
+    }
+
+    .arabic-hero {
+      font-size: 32px;
+      font-weight: 700;
+      color: var(--accent-gold);
+      text-shadow: 0 4px 20px rgba(246, 211, 101, 0.35);
+      margin-top: 14px;
+      opacity: 0;
+    }
+
+    .scene.active .arabic-hero {
+      animation: fadeUp 0.7s ease 0.55s forwards;
+    }
+
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(14px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Scene 2: 5 Pillars */
+    .pillars-stack {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .pillar-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(255, 255, 255, 0.94);
+      color: var(--text-dark);
+      padding: 11px 16px;
+      border-radius: 14px;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
+      border-left: 5px solid var(--accent-green);
+      opacity: 0;
+      transform: translateX(-24px);
+    }
+
+    .scene.active .pillar-row {
+      animation: slideInRight 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .pillar-row:nth-child(1) { animation-delay: 0.15s; }
+    .pillar-row:nth-child(2) { animation-delay: 0.45s; }
+    .pillar-row:nth-child(3) { animation-delay: 0.75s; }
+    .pillar-row:nth-child(4) { animation-delay: 1.05s; }
+    .pillar-row:nth-child(5) { animation-delay: 1.35s; }
+
+    @keyframes slideInRight {
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
+    }
+
+    .pillar-emoji {
+      font-size: 24px;
+      width: 34px;
+      text-align: center;
+    }
+
+    .pillar-name {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--text-dark);
+    }
+
+    .pillar-ar {
+      margin-left: auto;
+      font-family: "Amiri", serif;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--accent-green);
+    }
+
+    /* Scene 3: Tech Skills */
+    .tech-grid {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .tech-tile {
+      background: rgba(15, 23, 42, 0.42);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 16px;
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      opacity: 0;
+      transform: scale(0.85);
+    }
+
+    .scene.active .tech-tile {
+      animation: zoomInTile 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .tech-tile:nth-child(1) { animation-delay: 0.15s; }
+    .tech-tile:nth-child(2) { animation-delay: 0.35s; }
+    .tech-tile:nth-child(3) { animation-delay: 0.55s; }
+    .tech-tile:nth-child(4) { animation-delay: 0.75s; }
+
+    @keyframes zoomInTile {
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    .tech-tile .t-icon {
+      font-size: 30px;
+    }
+
+    .tech-tile .t-label {
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .code-snippet {
+      width: 100%;
+      margin-top: 12px;
+      background: #141b2d;
+      border: 1px solid rgba(246, 211, 101, 0.35);
+      border-radius: 12px;
+      padding: 10px 12px;
+      text-align: left;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      color: #a5f3fc;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    .code-kw { color: #f6d365; }
+    .code-fn { color: #4ade80; }
+
+    .mini-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 22px;
+    }
+    .mini-bar {
+      width: 5px;
+      background: var(--accent-gold);
+      border-radius: 3px;
+      animation: barDance 0.9s ease-in-out infinite alternate;
+    }
+    .mini-bar:nth-child(1) { height: 10px; animation-delay: 0s; }
+    .mini-bar:nth-child(2) { height: 18px; animation-delay: 0.2s; }
+    .mini-bar:nth-child(3) { height: 14px; animation-delay: 0.4s; }
+    .mini-bar:nth-child(4) { height: 22px; animation-delay: 0.1s; }
+
+    @keyframes barDance {
+      from { transform: scaleY(0.45); }
+      to { transform: scaleY(1); }
+    }
+
+    /* Scene 4: Split Screen -> Unified */
+    .split-wrap {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 16px 0;
+    }
+
+    .split-card {
+      border-radius: 16px;
+      padding: 20px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+    }
+
+    .split-deen {
+      background: linear-gradient(160deg, rgba(39, 174, 96, 0.85), rgba(22, 160, 133, 0.9));
+    }
+
+    .split-tech {
+      background: linear-gradient(160deg, rgba(102, 126, 234, 0.9), rgba(118, 75, 162, 0.92));
+    }
+
+    .unified-banner {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.96);
+      color: var(--text-dark);
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 15px;
+      box-shadow: 0 14px 30px rgba(15, 23, 42, 0.28);
+      opacity: 0;
+      transform: scale(0.9);
+    }
+
+    .scene.active .unified-banner {
+      animation: popUnified 0.55s cubic-bezier(0.22, 1, 0.36, 1) 1.1s forwards;
+    }
+
+    @keyframes popUnified {
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    /* Scene 5: 6 Project Cards */
+    .projects-grid {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+      margin-top: 14px;
+    }
+
+    .proj-card {
+      background: rgba(255, 255, 255, 0.95);
+      color: var(--text-dark);
+      border-radius: 14px;
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      border-top: 4px solid var(--accent-green);
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.2);
+      transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+    }
+
+    .proj-card.spotlight {
+      transform: scale(1.06);
+      background: #ffffff;
+      border-top-color: var(--accent-gold);
+      box-shadow: 0 14px 30px rgba(246, 211, 101, 0.45);
+    }
+
+    .proj-emoji { font-size: 24px; }
+    .proj-title {
+      font-size: 12px;
+      font-weight: 800;
+      line-height: 1.25;
+      color: var(--text-dark);
+    }
+
+    /* Scene 6: Roadmap */
+    .roadmap {
+      width: 100%;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      margin-top: 16px;
+      padding-left: 18px;
+      text-align: left;
+    }
+
+    .roadmap::before {
+      content: "";
+      position: absolute;
+      left: 6px;
+      top: 10px;
+      bottom: 10px;
+      width: 3px;
+      border-radius: 3px;
+      background: linear-gradient(180deg, var(--accent-gold), var(--accent-green));
+    }
+
+    .rm-item {
+      position: relative;
+      background: rgba(255, 255, 255, 0.95);
+      color: var(--text-dark);
+      border-radius: 14px;
+      padding: 11px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.2);
+      opacity: 0;
+      transform: translateY(14px);
+    }
+
+    .rm-item::before {
+      content: "";
+      position: absolute;
+      left: -17px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--accent-gold);
+      border: 2px solid #ffffff;
+    }
+
+    .scene.active .rm-item {
+      animation: fadeUp 0.45s ease forwards;
+    }
+    .rm-item:nth-child(1) { animation-delay: 0.2s; }
+    .rm-item:nth-child(2) { animation-delay: 0.7s; }
+    .rm-item:nth-child(3) { animation-delay: 1.2s; }
+    .rm-item:nth-child(4) { animation-delay: 1.7s; }
+
+    .rm-phase {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--primary-start);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .rm-label {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text-dark);
+    }
+
+    .rm-icon { font-size: 24px; }
+
+    /* Scene 7: Inspiring Quote */
+    .quote-glow-box {
+      position: relative;
+      padding: 26px 18px;
+      border-radius: 22px;
+      background: rgba(15, 23, 42, 0.36);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(246, 211, 101, 0.45);
+      box-shadow: 0 0 48px rgba(246, 211, 101, 0.26);
+    }
+
+    .quote-arabic {
+      font-size: 29px;
+      font-weight: 700;
+      color: var(--accent-gold);
+      text-shadow: 0 0 22px rgba(246, 211, 101, 0.45);
+      margin-bottom: 14px;
+    }
+
+    .quote-en {
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.45;
+      color: #ffffff;
+      opacity: 0;
+    }
+
+    .scene.active .quote-en {
+      animation: fadeUp 0.7s ease 0.9s forwards;
+    }
+
+    /* Scene 8: Call to Action */
+    .cta-list {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .cta-item {
+      background: rgba(255, 255, 255, 0.96);
+      color: var(--text-dark);
+      border-radius: 14px;
+      padding: 13px 16px;
+      font-size: 16px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
+      opacity: 0;
+      transform: scale(0.9);
+    }
+
+    .cta-check {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--accent-green);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 800;
+    }
+
+    .scene.active .cta-item {
+      animation: zoomInTile 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .cta-item:nth-child(1) { animation-delay: 0.35s; }
+    .cta-item:nth-child(2) { animation-delay: 0.75s; }
+    .cta-item:nth-child(3) { animation-delay: 1.15s; }
+    .cta-item:nth-child(4) { animation-delay: 1.55s; }
+
+    /* Scene 9: Success Stories */
+    .story-stack {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .story-card {
+      background: rgba(255, 255, 255, 0.96);
+      color: var(--text-dark);
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      text-align: left;
+      box-shadow: 0 12px 26px rgba(15, 23, 42, 0.24);
+      opacity: 0;
+      transform: translateY(16px);
+    }
+
+    .scene.active .story-card {
+      animation: fadeUp 0.5s ease forwards;
+    }
+    .story-card:nth-child(1) { animation-delay: 0.2s; }
+    .story-card:nth-child(2) { animation-delay: 0.7s; }
+    .story-card:nth-child(3) { animation-delay: 1.2s; }
+
+    .story-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary-start), var(--primary-end));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      flex-shrink: 0;
+    }
+
+    .story-name {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--text-dark);
+    }
+    .story-desc {
+      font-size: 12px;
+      font-weight: 600;
+      color: #64748b;
+    }
+
+    /* Scene 10: Final Message */
+    .pulse-heart {
+      font-size: 56px;
+      margin-bottom: 14px;
+      animation: heartBeat 1.1s ease-in-out infinite;
+    }
+
+    @keyframes heartBeat {
+      0%, 100% { transform: scale(1); }
+      25% { transform: scale(1.18); }
+      45% { transform: scale(1); }
+      65% { transform: scale(1.14); }
+    }
+
+    /* Scene 11: End Card */
+    .dua-box {
+      background: rgba(15, 23, 42, 0.42);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 20px;
+      padding: 20px 16px;
+      margin-bottom: 16px;
+    }
+
+    .handle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 12px;
+      background: #ffffff;
+      color: var(--text-dark);
+      font-size: 14px;
+      font-weight: 800;
+      padding: 8px 18px;
+      border-radius: 999px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+    }
+
+    .fade-black-overlay {
+      position: absolute;
+      inset: 0;
+      background: #070913;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 1s ease;
+    }
+
+    .fade-black-overlay.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .replay-btn {
+      margin-top: 8px;
+      background: linear-gradient(135deg, var(--primary-start), var(--primary-end));
+      color: #ffffff;
+      border: none;
+      padding: 10px 22px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(102, 126, 234, 0.45);
+    }
+
+    /* Bottom Reel Controls */
+    .reel-controls {
+      position: absolute;
+      bottom: 14px;
+      left: 16px;
+      right: 16px;
+      z-index: 35;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.46);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+      padding: 6px 10px;
+    }
+
+    .ctrl-btn {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      border: none;
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.2s ease, transform 0.15s ease;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.26);
+    }
+
+    .ctrl-btn:active {
+      transform: scale(0.95);
+    }
+
+    .ctrl-btn.primary {
+      background: var(--accent-green);
+    }
+  </style>
+</head>
+<body>
+  <div class="reel-stage" id="reelStage">
+    <div class="geo-pattern"></div>
+    <canvas id="particleCanvas"></canvas>
+
+    <!-- Segmented Progress Bar -->
+    <div class="reel-progress" id="progressBar"></div>
+
+    <!-- Top Status -->
+    <div class="reel-topbar">
+      <span class="scene-pill" id="sceneLabel">01 / 11 • Title</span>
+      <span class="time-pill" id="timeLabel">00:00 / 01:00</span>
+    </div>
+
+    <!-- Safe Zone (Center 80%) -->
+    <div class="safe-zone">
+      <!-- SCENE 1 (0-3s): TITLE CARD -->
+      <section class="scene active" data-index="0">
+        <div class="merge-emblem">
+          <div class="merge-ring"></div>
+          <div class="merge-icons">
+            <span class="icon-left">💻</span>
+            <span class="icon-right">🕌</span>
+          </div>
+        </div>
+        <h1 class="title-xl">
+          <span class="kw" style="animation-delay: 0.05s">Deen</span>
+          <span class="kw gold-text" style="animation-delay: 0.18s">+</span>
+          <span class="kw" style="animation-delay: 0.3s">Tech</span>
+          <span class="kw gold-text" style="animation-delay: 0.42s">=</span>
+          <span class="kw" style="animation-delay: 0.54s">Impact</span>
+        </h1>
+        <p class="subtitle" style="margin-top: 10px">
+          Serving the Ummah Through Innovation
+        </p>
+        <p class="arabic arabic-hero">الدين والتقنية</p>
+      </section>
+
+      <!-- SCENE 2 (3-7s): ISLAMIC FOUNDATION -->
+      <section class="scene" data-index="1">
+        <span class="green-badge">Islamic Foundation</span>
+        <h2 class="title-lg">Strong Deen Foundation</h2>
+        <div class="pillars-stack">
+          <div class="pillar-row">
+            <span class="pillar-emoji">🕋</span>
+            <span class="pillar-name">Shahada</span>
+            <span class="pillar-ar">شهادة</span>
+          </div>
+          <div class="pillar-row">
+            <span class="pillar-emoji">📿</span>
+            <span class="pillar-name">Salah</span>
+            <span class="pillar-ar">صلاة</span>
+          </div>
+          <div class="pillar-row">
+            <span class="pillar-emoji">💰</span>
+            <span class="pillar-name">Zakat</span>
+            <span class="pillar-ar">زكاة</span>
+          </div>
+          <div class="pillar-row">
+            <span class="pillar-emoji">🌙</span>
+            <span class="pillar-name">Sawm</span>
+            <span class="pillar-ar">صوم</span>
+          </div>
+          <div class="pillar-row">
+            <span class="pillar-emoji">✈️</span>
+            <span class="pillar-name">Hajj</span>
+            <span class="pillar-ar">حج</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 3 (7-11s): TECH SKILLS -->
+      <section class="scene" data-index="2">
+        <span class="green-badge">Tech Stack</span>
+        <h2 class="title-lg">Master CSE, AI &amp; ML</h2>
+        <div class="tech-grid">
+          <div class="tech-tile">
+            <span class="t-icon">💻</span>
+            <span class="t-label">Python Code</span>
+          </div>
+          <div class="tech-tile">
+            <span class="t-icon">🤖</span>
+            <span class="t-label">AI Brain</span>
+          </div>
+          <div class="tech-tile">
+            <span class="t-icon">🌐</span>
+            <span class="t-label">Web Dev</span>
+          </div>
+          <div class="tech-tile">
+            <div class="mini-bars">
+              <div class="mini-bar"></div>
+              <div class="mini-bar"></div>
+              <div class="mini-bar"></div>
+              <div class="mini-bar"></div>
+            </div>
+            <span class="t-label">Data Viz</span>
+          </div>
+        </div>
+        <div class="code-snippet">
+          <span class="code-kw">def</span> <span class="code-fn">serve_ummah</span>(ai, iman):<br />
+          &nbsp;&nbsp;<span class="code-kw">return</span> ai.build_for_good(iman)
+        </div>
+      </section>
+
+      <!-- SCENE 4 (11-15s): THE COMBINATION -->
+      <section class="scene" data-index="3">
+        <span class="green-badge">Unified Purpose</span>
+        <h2 class="title-lg">Balance Deen &amp; Dunya</h2>
+        <div class="split-wrap">
+          <div class="split-card split-deen">
+            <span style="font-size: 40px">🤲</span>
+            <span style="font-size: 14px; font-weight: 800">Prayer &amp; Niyyah</span>
+            <span style="font-size: 11px; opacity: 0.9">Spiritual Anchor</span>
+          </div>
+          <div class="split-card split-tech">
+            <span style="font-size: 40px">💻</span>
+            <span style="font-size: 14px; font-weight: 800">Code &amp; AI</span>
+            <span style="font-size: 11px; opacity: 0.9">Modern Craft</span>
+          </div>
+        </div>
+        <div class="unified-banner">
+          <span>🕌</span>
+          <span>Faith + Engineering = Barakah</span>
+          <span>⚡</span>
+        </div>
+      </section>
+
+      <!-- SCENE 5 (15-22s): PROJECT IDEAS -->
+      <section class="scene" data-index="4">
+        <span class="green-badge">Build For Impact</span>
+        <h2 class="title-lg">6 Project Ideas</h2>
+        <div class="projects-grid" id="projectsGrid">
+          <div class="proj-card" data-proj="0">
+            <span class="proj-emoji">🧭</span>
+            <span class="proj-title">Smart Qibla Finder App</span>
+          </div>
+          <div class="proj-card" data-proj="1">
+            <span class="proj-emoji">📖</span>
+            <span class="proj-title">AI Quran Tutor</span>
+          </div>
+          <div class="proj-card" data-proj="2">
+            <span class="proj-emoji">✅</span>
+            <span class="proj-title">Halal Food Scanner</span>
+          </div>
+          <div class="proj-card" data-proj="3">
+            <span class="proj-emoji">💳</span>
+            <span class="proj-title">Islamic Finance Platform</span>
+          </div>
+          <div class="proj-card" data-proj="4">
+            <span class="proj-emoji">🏛️</span>
+            <span class="proj-title">Masjid Mgmt System</span>
+          </div>
+          <div class="proj-card" data-proj="5">
+            <span class="proj-emoji">🤝</span>
+            <span class="proj-title">Refugee Aid Platform</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 6 (22-28s): LEARNING ROADMAP -->
+      <section class="scene" data-index="5">
+        <span class="green-badge">Step-by-Step</span>
+        <h2 class="title-lg">Learning Roadmap</h2>
+        <div class="roadmap">
+          <div class="rm-item">
+            <div>
+              <div class="rm-phase">Month 1–3</div>
+              <div class="rm-label">Foundation</div>
+            </div>
+            <span class="rm-icon">🎯</span>
+          </div>
+          <div class="rm-item">
+            <div>
+              <div class="rm-phase">Month 4–6</div>
+              <div class="rm-label">Core Skills</div>
+            </div>
+            <span class="rm-icon">📚</span>
+          </div>
+          <div class="rm-item">
+            <div>
+              <div class="rm-phase">Month 7–12</div>
+              <div class="rm-label">Specialization</div>
+            </div>
+            <span class="rm-icon">🚀</span>
+          </div>
+          <div class="rm-item">
+            <div>
+              <div class="rm-phase">Year 2+</div>
+              <div class="rm-label">Scale Impact</div>
+            </div>
+            <span class="rm-icon">🌍</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 7 (28-33s): INSPIRING QUOTE -->
+      <section class="scene" data-index="6">
+        <span class="green-badge">Surah Al-Alaq 96:1</span>
+        <div class="quote-glow-box">
+          <p class="arabic quote-arabic">اقْرَأْ بِاسْمِ رَبِّكَ الَّذِي خَلَقَ</p>
+          <p class="quote-en">“Read in the name of your Lord who created”</p>
+        </div>
+      </section>
+
+      <!-- SCENE 8 (33-38s): CALL TO ACTION -->
+      <section class="scene" data-index="7">
+        <h2 class="title-xl gold-text">START TODAY!</h2>
+        <div class="cta-list">
+          <div class="cta-item">
+            <span>Learn Python</span>
+            <span class="cta-check">✓</span>
+          </div>
+          <div class="cta-item">
+            <span>Study Quran</span>
+            <span class="cta-check">✓</span>
+          </div>
+          <div class="cta-item">
+            <span>Build Projects</span>
+            <span class="cta-check">✓</span>
+          </div>
+          <div class="cta-item">
+            <span>Help Ummah</span>
+            <span class="cta-check">✓</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 9 (38-45s): SUCCESS STORIES -->
+      <section class="scene" data-index="8">
+        <span class="green-badge">Proven Inspiration</span>
+        <h2 class="title-lg">Real Impact, Real Change</h2>
+        <div class="story-stack">
+          <div class="story-card">
+            <div class="story-icon">🌙</div>
+            <div>
+              <div class="story-name">Muslim Pro</div>
+              <div class="story-desc">Prayer times, Qibla &amp; Quran for millions</div>
+            </div>
+          </div>
+          <div class="story-card">
+            <div class="story-icon">📱</div>
+            <div>
+              <div class="story-name">Quran.com</div>
+              <div class="story-desc">Open-source Quran, audio &amp; tafsir</div>
+            </div>
+          </div>
+          <div class="story-card">
+            <div class="story-icon">🤖</div>
+            <div>
+              <div class="story-name">Islamic Chatbots</div>
+              <div class="story-desc">AI-powered knowledge assistants</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 10 (45-52s): FINAL MESSAGE -->
+      <section class="scene" data-index="9">
+        <div class="pulse-heart">❤️</div>
+        <h2 class="title-xl">Your Code Can Change Lives</h2>
+        <p class="title-lg gold-text" style="margin-top: 14px">
+          Earn Jannah Through Technology
+        </p>
+      </section>
+
+      <!-- SCENE 11 (52-60s): END CARD -->
+      <section class="scene" data-index="10">
+        <div class="dua-box">
+          <p class="arabic" style="font-size: 22px; color: var(--accent-gold); font-weight: 700">
+            رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الآخِرَةِ حَسَنَةً
+          </p>
+          <p class="subtitle" style="margin-top: 8px">
+            “Good in this world &amp; Hereafter”
+          </p>
+        </div>
+        <p style="font-size: 16px; font-weight: 800">Built with ❤️ for the Ummah</p>
+        <div class="handle-pill">@deen.and.tech</div>
+      </section>
+    </div>
+
+    <!-- End Fade to Black -->
+    <div class="fade-black-overlay" id="endOverlay">
+      <div style="font-size: 46px">🕌💻</div>
+      <div style="font-size: 18px; font-weight: 800">Deen + Tech = Impact</div>
+      <div style="font-size: 12px; color: rgba(255, 255, 255, 0.7)">@deen.and.tech</div>
+      <button class="replay-btn" id="replayBtn">↻ Replay Reel</button>
+    </div>
+
+    <!-- Bottom Controls -->
+    <div class="reel-controls">
+      <button class="ctrl-btn" id="prevBtn">◀ Prev</button>
+      <button class="ctrl-btn primary" id="playPauseBtn">❚❚ Pause</button>
+      <button class="ctrl-btn" id="nextBtn">Next ▶</button>
+      <button class="ctrl-btn" id="restartBtn">↻</button>
+    </div>
+  </div>
+
+  <script>
+    const SCENES = [
+      { label: "01 / 11 • Title", start: 0, duration: 3 },
+      { label: "02 / 11 • 5 Pillars", start: 3, duration: 4 },
+      { label: "03 / 11 • Tech Skills", start: 7, duration: 4 },
+      { label: "04 / 11 • Balance", start: 11, duration: 4 },
+      { label: "05 / 11 • 6 Projects", start: 15, duration: 7 },
+      { label: "06 / 11 • Roadmap", start: 22, duration: 6 },
+      { label: "07 / 11 • Iqra", start: 28, duration: 5 },
+      { label: "08 / 11 • Action", start: 33, duration: 5 },
+      { label: "09 / 11 • Stories", start: 38, duration: 7 },
+      { label: "10 / 11 • Impact", start: 45, duration: 7 },
+      { label: "11 / 11 • Dua", start: 52, duration: 8 }
+    ];
+    const TOTAL_DURATION = 60;
+
+    let elapsed = 0;
+    let isPlaying = true;
+    let currentSceneIdx = 0;
+    let lastTick = performance.now();
+
+    const sceneEls = Array.from(document.querySelectorAll(".scene"));
+    const progressBar = document.getElementById("progressBar");
+    const sceneLabel = document.getElementById("sceneLabel");
+    const timeLabel = document.getElementById("timeLabel");
+    const endOverlay = document.getElementById("endOverlay");
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const projectCards = Array.from(document.querySelectorAll(".proj-card"));
+
+    // Build 11 progress segments
+    const fillEls = SCENES.map((s, idx) => {
+      const seg = document.createElement("div");
+      seg.className = "progress-seg";
+      seg.title = s.label;
+      seg.addEventListener("click", () => jumpToScene(idx));
+      const fill = document.createElement("div");
+      fill.className = "progress-fill";
+      seg.appendChild(fill);
+      progressBar.appendChild(seg);
+      return fill;
+    });
+
+    // Particle System
+    const canvas = document.getElementById("particleCanvas");
+    const ctx = canvas.getContext("2d");
+    let particles = [];
+
+    function resizeCanvas() {
+      canvas.width = canvas.offsetWidth * window.devicePixelRatio;
+      canvas.height = canvas.offsetHeight * window.devicePixelRatio;
+      ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function spawnParticle(burst = false) {
+      const w = canvas.offsetWidth;
+      const h = canvas.offsetHeight;
+      const colors = ["rgba(255,255,255,0.55)", "rgba(246,211,101,0.7)", "rgba(39,174,96,0.65)"];
+      return {
+        x: burst ? w / 2 + (Math.random() - 0.5) * 40 : Math.random() * w,
+        y: burst ? h / 2 + (Math.random() - 0.5) * 40 : h + Math.random() * 40,
+        vx: burst ? (Math.random() - 0.5) * 3.5 : (Math.random() - 0.5) * 0.4,
+        vy: burst ? (Math.random() - 0.5) * 3.5 : -(0.5 + Math.random() * 1.1),
+        r: burst ? 2 + Math.random() * 3 : 1.5 + Math.random() * 2.5,
+        alpha: 1,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        burst
+      };
+    }
+
+    for (let i = 0; i < 36; i++) {
+      const p = spawnParticle(false);
+      p.y = Math.random() * canvas.offsetHeight;
+      particles.push(p);
+    }
+
+    function triggerBurst() {
+      for (let i = 0; i < 16; i++) {
+        particles.push(spawnParticle(true));
+      }
+    }
+
+    function renderParticles() {
+      const w = canvas.offsetWidth;
+      const h = canvas.offsetHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      const targetCount = currentSceneIdx === 9 ? 68 : 36;
+      while (particles.filter((p) => !p.burst).length < targetCount) {
+        particles.push(spawnParticle(false));
+      }
+
+      particles = particles.filter((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.burst) p.alpha -= 0.025;
+        if (p.alpha <= 0 || p.y < -20) return false;
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        return true;
+      });
+      ctx.globalAlpha = 1;
+    }
+
+    function formatTime(sec) {
+      const s = Math.min(TOTAL_DURATION, Math.floor(sec));
+      return `00:${String(s).padStart(2, "0")} / 01:00`;
+    }
+
+    function setActiveScene(newIdx) {
+      if (newIdx === currentSceneIdx) return;
+      sceneEls[currentSceneIdx].classList.remove("active");
+      sceneEls[currentSceneIdx].classList.add("exit");
+      const prev = currentSceneIdx;
+      setTimeout(() => sceneEls[prev].classList.remove("exit"), 450);
+
+      currentSceneIdx = newIdx;
+      // Re-trigger CSS animations cleanly
+      const nextEl = sceneEls[currentSceneIdx];
+      nextEl.classList.remove("active");
+      void nextEl.offsetWidth;
+      nextEl.classList.add("active");
+      sceneLabel.textContent = SCENES[currentSceneIdx].label;
+      triggerBurst();
+    }
+
+    function jumpToScene(idx) {
+      const clamped = Math.max(0, Math.min(SCENES.length - 1, idx));
+      elapsed = SCENES[clamped].start;
+      endOverlay.classList.remove("show");
+      setActiveScene(clamped);
+      updateUI();
+    }
+
+    function updateUI() {
+      timeLabel.textContent = formatTime(elapsed);
+
+      // Update 11 progress segments
+      SCENES.forEach((s, idx) => {
+        if (elapsed >= s.start + s.duration) {
+          fillEls[idx].style.width = "100%";
+        } else if (elapsed <= s.start) {
+          fillEls[idx].style.width = "0%";
+        } else {
+          const pct = ((elapsed - s.start) / s.duration) * 100;
+          fillEls[idx].style.width = `${pct}%`;
+        }
+      });
+
+      // Highlight active project card in Scene 5 (15s-22s)
+      if (currentSceneIdx === 4) {
+        const local = elapsed - 15;
+        const projIdx = Math.min(5, Math.floor((local / 7) * 6));
+        projectCards.forEach((c, i) => {
+          c.classList.toggle("spotlight", i === projIdx);
+        });
+      }
+
+      // Fade to black at 58.2s
+      endOverlay.classList.toggle("show", elapsed >= 58.2);
+    }
+
+    function loop(now) {
+      const dt = (now - lastTick) / 1000;
+      lastTick = now;
+
+      if (isPlaying) {
+        elapsed = Math.min(TOTAL_DURATION, elapsed + dt);
+        const idx = SCENES.findIndex((s) => elapsed >= s.start && elapsed < s.start + s.duration);
+        if (idx !== -1 && idx !== currentSceneIdx) {
+          setActiveScene(idx);
+        }
+        if (elapsed >= TOTAL_DURATION) {
+          isPlaying = false;
+          playPauseBtn.textContent = "▶ Play";
+        }
+        updateUI();
+      }
+
+      renderParticles();
+      requestAnimationFrame(loop);
+    }
+
+    playPauseBtn.addEventListener("click", () => {
+      if (elapsed >= TOTAL_DURATION) {
+        jumpToScene(0);
+        isPlaying = true;
+        playPauseBtn.textContent = "❚❚ Pause";
+        return;
+      }
+      isPlaying = !isPlaying;
+      playPauseBtn.textContent = isPlaying ? "❚❚ Pause" : "▶ Play";
+    });
+
+    document.getElementById("prevBtn").addEventListener("click", () => {
+      jumpToScene(currentSceneIdx - 1);
+    });
+
+    document.getElementById("nextBtn").addEventListener("click", () => {
+      jumpToScene(currentSceneIdx + 1);
+    });
+
+    function restartReel() {
+      jumpToScene(0);
+      isPlaying = true;
+      playPauseBtn.textContent = "❚❚ Pause";
+    }
+
+    document.getElementById("restartBtn").addEventListener("click", restartReel);
+    document.getElementById("replayBtn").addEventListener("click", restartReel);
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

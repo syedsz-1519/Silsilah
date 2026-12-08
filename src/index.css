@@ -1,0 +1,382 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --primary-start: #667eea;
+  --primary-end: #764ba2;
+  --accent-green: #27ae60;
+  --accent-gold: #f6d365;
+  --text-dark: #2c3e50;
+  --text-white: #ffffff;
+
+  /* Stitch Light Material Tokens */
+  --dt-surface: #FBF8FF;
+  --dt-surface-low: #F4F2FC;
+  --dt-surface-container: #EEEDF6;
+  --dt-surface-high: #E9E7F1;
+  --dt-surface-highest: #E3E1EB;
+  --dt-primary: #3953BD;
+  --dt-on-primary: #FFFFFF;
+  --dt-secondary: #006D37;
+  --dt-on-secondary: #FFFFFF;
+  --dt-tertiary: #735C00;
+  --dt-on-surface: #1A1B22;
+  --dt-on-surface-variant: #444653;
+  --dt-outline: #757684;
+  --dt-outline-variant: #C5C5D5;
+}
+
+.dark {
+  /* Stitch Dark Material Tokens */
+  --dt-surface: #121319;
+  --dt-surface-low: #1A1B22;
+  --dt-surface-container: #1E1F26;
+  --dt-surface-high: #292931;
+  --dt-surface-highest: #34343C;
+  --dt-primary: #B9C3FF;
+  --dt-on-primary: #002388;
+  --dt-secondary: #61DE8A;
+  --dt-on-secondary: #00391A;
+  --dt-tertiary: #E5C457;
+  --dt-on-surface: #E3E1EB;
+  --dt-on-surface-variant: #C5C5D5;
+  --dt-outline: #8F909E;
+  --dt-outline-variant: #444653;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--dt-surface);
+    color: var(--dt-on-surface);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+.font-headline {
+  font-family: "Sora", "Plus Jakarta Sans", sans-serif;
+}
+
+.font-arabic,
+.reel-arabic {
+  font-family: "Amiri", serif;
+  direction: rtl;
+  line-height: 1.5;
+}
+
+.font-code {
+  font-family: "JetBrains Mono", monospace;
+}
+
+.geo-lattice {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1'%3E%3Cpolygon points='32,4 40,24 60,32 40,40 32,60 24,40 4,32 24,24'/%3E%3Ccircle cx='32' cy='32' r='8'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 64px;
+}
+
+/* 2% subtle film grain to prevent gradient banding */
+.film-grain-2pct {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 0);
+  background-size: 2px 2px;
+  opacity: 0.4;
+}
+
+/* Faithful Reel Stage Surface & Geometric Pattern */
+.reel-stage-bg {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(246, 211, 101, 0.14), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(39, 174, 96, 0.16), transparent 45%),
+    linear-gradient(155deg, var(--primary-start) 0%, var(--primary-end) 100%);
+}
+
+.geo-pattern {
+  position: absolute;
+  inset: -20%;
+  opacity: 0.085;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1.2'%3E%3Cpolygon points='48,6 60,36 90,48 60,60 48,90 36,60 6,48 36,36'/%3E%3Crect x='22' y='22' width='52' height='52' transform='rotate(45 48 48)'/%3E%3Ccircle cx='48' cy='48' r='12'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 96px 96px;
+  animation: slowSpin 90s linear infinite;
+}
+
+@keyframes slowSpin {
+  from {
+    transform: rotate(0deg) scale(1);
+  }
+  to {
+    transform: rotate(360deg) scale(1.05);
+  }
+}
+
+/* Kinetic Word Animation */
+.reel-kw {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(14px) scale(0.92);
+}
+
+.scene-active .reel-kw {
+  animation: wordPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes wordPop {
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Scene 1 Merge Emblem */
+.merge-ring {
+  border: 2px solid rgba(246, 211, 101, 0.55);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04));
+  backdrop-filter: blur(8px);
+  animation: pulseGlow 2.2s ease-in-out infinite;
+}
+
+.scene-active .icon-left {
+  animation: mergeLeft 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.scene-active .icon-right {
+  animation: mergeRight 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.arabic-hero {
+  opacity: 0;
+}
+
+.scene-active .arabic-hero {
+  animation: fadeUp 0.7s ease 0.55s forwards;
+}
+
+@keyframes mergeLeft {
+  0% {
+    transform: translateX(-28px) scale(0.7);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(4px) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes mergeRight {
+  0% {
+    transform: translateX(28px) scale(0.7);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(-4px) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes pulseGlow {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(246, 211, 101, 0.45);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 28px 6px rgba(246, 211, 101, 0.3);
+  }
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Scene 2 Pillar Rows */
+.pillar-row {
+  opacity: 0;
+  transform: translateX(-24px);
+}
+
+.scene-active .pillar-row {
+  animation: slideInRight 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pillar-row:nth-child(1) { animation-delay: 0.15s; }
+.pillar-row:nth-child(2) { animation-delay: 0.45s; }
+.pillar-row:nth-child(3) { animation-delay: 0.75s; }
+.pillar-row:nth-child(4) { animation-delay: 1.05s; }
+.pillar-row:nth-child(5) { animation-delay: 1.35s; }
+
+@keyframes slideInRight {
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Scene 3 Tech Tiles & Equalizer Bars */
+.tech-tile {
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.scene-active .tech-tile {
+  animation: zoomInTile 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tech-tile:nth-child(1) { animation-delay: 0.15s; }
+.tech-tile:nth-child(2) { animation-delay: 0.35s; }
+.tech-tile:nth-child(3) { animation-delay: 0.55s; }
+.tech-tile:nth-child(4) { animation-delay: 0.75s; }
+
+@keyframes zoomInTile {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.mini-bar {
+  width: 5px;
+  background: var(--accent-gold);
+  border-radius: 3px;
+  animation: barDance 0.9s ease-in-out infinite alternate;
+}
+.mini-bar:nth-child(1) { height: 10px; animation-delay: 0s; }
+.mini-bar:nth-child(2) { height: 18px; animation-delay: 0.2s; }
+.mini-bar:nth-child(3) { height: 14px; animation-delay: 0.4s; }
+.mini-bar:nth-child(4) { height: 22px; animation-delay: 0.1s; }
+
+@keyframes barDance {
+  from { transform: scaleY(0.45); }
+  to { transform: scaleY(1); }
+}
+
+/* Scene 4 Unified Banner */
+.unified-banner {
+  opacity: 0;
+  transform: scale(0.9);
+}
+
+.scene-active .unified-banner {
+  animation: popUnified 0.55s cubic-bezier(0.22, 1, 0.36, 1) 1.1s forwards;
+}
+
+@keyframes popUnified {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Scene 6 Roadmap */
+.roadmap-line::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, var(--accent-gold), var(--accent-green));
+}
+
+.rm-item {
+  opacity: 0;
+  transform: translateY(14px);
+}
+
+.rm-item::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent-gold);
+  border: 2px solid #ffffff;
+}
+
+.scene-active .rm-item {
+  animation: fadeUp 0.45s ease forwards;
+}
+.rm-item:nth-child(1) { animation-delay: 0.2s; }
+.rm-item:nth-child(2) { animation-delay: 0.7s; }
+.rm-item:nth-child(3) { animation-delay: 1.2s; }
+.rm-item:nth-child(4) { animation-delay: 1.7s; }
+
+/* Scene 7 Quote */
+.quote-en {
+  opacity: 0;
+}
+
+.scene-active .quote-en {
+  animation: fadeUp 0.7s ease 0.9s forwards;
+}
+
+/* Scene 8 CTA Items */
+.cta-item {
+  opacity: 0;
+  transform: scale(0.9);
+}
+
+.scene-active .cta-item {
+  animation: zoomInTile 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.cta-item:nth-child(1) { animation-delay: 0.35s; }
+.cta-item:nth-child(2) { animation-delay: 0.75s; }
+.cta-item:nth-child(3) { animation-delay: 1.15s; }
+.cta-item:nth-child(4) { animation-delay: 1.55s; }
+
+/* Scene 9 Stories */
+.story-card {
+  opacity: 0;
+  transform: translateY(16px);
+}
+
+.scene-active .story-card {
+  animation: fadeUp 0.5s ease forwards;
+}
+.story-card:nth-child(1) { animation-delay: 0.2s; }
+.story-card:nth-child(2) { animation-delay: 0.7s; }
+.story-card:nth-child(3) { animation-delay: 1.2s; }
+
+/* Scene 10 Heart Beat */
+.pulse-heart {
+  animation: heartBeat 1.1s ease-in-out infinite;
+}
+
+@keyframes heartBeat {
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.18); }
+  45% { transform: scale(1); }
+  65% { transform: scale(1.14); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .geo-pattern,
+  .merge-ring,
+  .mini-bar,
+  .pulse-heart {
+    animation: none !important;
+  }
+  .reel-kw,
+  .arabic-hero,
+  .pillar-row,
+  .tech-tile,
+  .unified-banner,
+  .rm-item,
+  .quote-en,
+  .cta-item,
+  .story-card {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

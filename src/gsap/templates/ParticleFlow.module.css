@@ -1,0 +1,71 @@
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0);
+}
+
+.particleCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.safeZone {
+  position: absolute;
+  inset: 10% 10% 10% 10%;
+  pointer-events: none;
+}
+
+.badgeSlot {
+  position: absolute;
+  left: 50%;
+  top: 14%;
+  transform: translate3d(-50%, 0, 0);
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.headlineSlot {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  top: 32%;
+  text-align: center;
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.subtitleSlot {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 52%;
+  text-align: center;
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.arabicSlot {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 64%;
+  text-align: center;
+  direction: rtl;
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.ctaSlot {
+  position: absolute;
+  left: 50%;
+  bottom: 9%;
+  transform: translate3d(-50%, 0, 0);
+  will-change: transform, opacity;
+  opacity: 0;
+}

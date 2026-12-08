@@ -1,0 +1,404 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DeenTech Animator — Broadcast Render Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-purple': '#667eea',
+        'brand-violet': '#764ba2',
+        'brand-teal': '#27ae60',
+        'brand-gold': '#f6d365',
+        'light-primary': '#3953BD',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#546CD7',
+        'light-on-primary-container': '#FFFBFF',
+        'light-secondary': '#006D37',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#7BF8A1',
+        'light-on-secondary-container': '#007239',
+        'light-tertiary': '#735C00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#C8A83F',
+        'light-on-tertiary-container': '#4E3E00',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-surface': '#FBF8FF',
+        'light-surface-container-low': '#F4F2FC',
+        'light-surface-container': '#EEEDF6',
+        'light-surface-container-high': '#E9E7F1',
+        'light-surface-container-highest': '#E3E1EB',
+        'light-on-surface': '#1A1B22',
+        'light-on-surface-variant': '#444653',
+        'light-outline': '#757684',
+        'light-outline-variant': '#C5C5D5',
+        'dark-primary': '#B9C3FF',
+        'dark-on-primary': '#002388',
+        'dark-primary-container': '#7189F6',
+        'dark-on-primary-container': '#00155D',
+        'dark-secondary': '#61DE8A',
+        'dark-on-secondary': '#00391A',
+        'dark-secondary-container': '#18A659',
+        'dark-on-secondary-container': '#002810',
+        'dark-tertiary': '#E5C457',
+        'dark-on-tertiary': '#3C2F00',
+        'dark-tertiary-container': '#C8A83F',
+        'dark-on-tertiary-container': '#4E3E00',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-surface': '#121319',
+        'dark-surface-container-low': '#1A1B22',
+        'dark-surface-container': '#1E1F26',
+        'dark-surface-container-high': '#292931',
+        'dark-surface-container-highest': '#34343C',
+        'dark-on-surface': '#E3E1EB',
+        'dark-on-surface-variant': '#C5C5D5',
+        'dark-outline': '#8F909E',
+        'dark-outline-variant': '#444653',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Sora"', 'sans-serif'],
+        'headline': ['"Sora"', 'sans-serif'],
+        'title': ['"Geist"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-sm': ['11px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.4, 0, 0.2, 1)',
+        'surface-exit': 'cubic-bezier(0.4, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&amp;family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;family=Amiri:wght@400;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+
+    .reel-arabic { font-family: "Amiri", serif; }
+
+    .geo-lattice {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1'%3E%3Cpolygon points='32,4 40,24 60,32 40,40 32,60 24,40 4,32 24,24'/%3E%3Ccircle cx='32' cy='32' r='8'/%3E%3C/g%3E%3C/svg%3E");
+      background-size: 64px 64px;
+    }
+
+    /* 2% subtle film grain to prevent gradient banding */
+    .film-grain-2pct {
+      background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 0);
+      background-size: 2px 2px;
+      opacity: 0.4;
+    }
+
+    * {
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <div class="min-h-[1024px] flex flex-col bg-light-surface dark:bg-dark-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- TOP COMMAND BAR (Shell parity with Motion Studio) -->
+    <header class="h-[52px] shrink-0 px-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between gap-gutter-lg">
+      <div class="flex items-center gap-gutter-md">
+        <div class="w-8 h-8 rounded bg-gradient-to-br from-brand-purple to-brand-violet flex items-center justify-center shrink-0" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M14.5 3.5a8.5 8.5 0 1 0 6 14.5A7 7 0 0 1 14.5 3.5Z" fill="#f6d365"></path>
+            <polygon points="12,8.5 18.5,12 12,15.5" fill="#ffffff"></polygon>
+          </svg>
+        </div>
+        <div class="flex flex-col">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="font-headline text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">DeenTech Animator</span>
+            <span class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-primary dark:text-dark-primary" data-design-text-token="mono-sm">Broadcast Render</span>
+          </div>
+          <span class="text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">HTML/CSS/GSAP → 1080×1920 60fps MP4</span>
+        </div>
+      </div>
+
+      <div class="hidden lg:flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+        <span class="material-symbols-outlined text-title-sm text-light-secondary dark:text-dark-secondary">verified</span>
+        <span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="mono-sm">CRF 18 • 10 Mbps VBR • sRGB/bt.709 • &lt; 3m Render</span>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm">
+        <button id="btnRunPipelineHeader" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md transition-opacity duration-state-change hover:opacity-90">
+          <span class="material-symbols-outlined text-title-sm" aria-hidden="true">rocket_launch</span>
+          <span data-design-text-token="label-md">Start CRF 18 Render</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN 3-COLUMN BROADCAST STUDIO -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-[310px_1fr_340px] min-h-0">
+
+      <!-- LEFT DOCK: GSAP CODE EDITOR & 20+ TEMPLATES -->
+      <aside class="border-b lg:border-b-0 lg:border-r border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-md flex flex-col gap-gutter-md">
+        <div role="tablist" aria-label="Source and Templates" class="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant">
+          <button role="tab" data-src-tab="gsap" aria-selected="true" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm">
+            <span data-design-text-token="label-sm">GSAP Source</span>
+          </button>
+          <button role="tab" data-src-tab="catalog" aria-selected="false" class="px-gutter-sm py-gutter-xs rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">
+            <span data-design-text-token="label-sm">24 Templates</span>
+          </button>
+        </div>
+
+        <!-- TAB: GSAP CODE EDITOR -->
+        <div id="srcPanel-gsap" class="flex flex-col gap-gutter-sm flex-1">
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">GSAP Timeline (60fps)</span>
+            <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="mono-sm">Valid HTML/CSS</span>
+          </div>
+
+          <textarea id="gsapCodeBox" rows="14" aria-label="GSAP animation source code" class="w-full rounded-md bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary">// Frame-locked GSAP Timeline (1080x1920 @ 60fps)
+const tl = gsap.timeline({ defaults: { ease: &#34;power3.out&#34; } });
+
+tl.from(&#34;#emblem&#34;, { scale: 0.7, opacity: 0, duration: 0.8 })
+  .from(&#34;#headline&#34;, { y: 36, opacity: 0, duration: 0.7 }, &#34;-=0.4&#34;)
+  .from(&#34;#arabic&#34;, { y: 24, opacity: 0, duration: 0.8 }, &#34;-=0.3&#34;)
+  .to(&#34;#particles&#34;, { opacity: 1, duration: 1.2 }, 0);</textarea>
+
+          <div class="rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+            <span class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Injected Video Stylesheet</span>
+            <pre class="rounded bg-light-surface dark:bg-dark-surface p-gutter-sm font-mono text-mono-sm text-light-secondary dark:text-dark-secondary overflow-x-auto">* {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}</pre>
+          </div>
+        </div>
+
+        <!-- TAB: 24 TEMPLATES CATALOG -->
+        <div id="srcPanel-catalog" class="hidden flex-col gap-gutter-sm">
+          <div class="flex flex-wrap gap-gutter-xs">
+            <span class="px-gutter-sm py-gutter-xs rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm" data-design-text-token="label-sm">All (24)</span>
+            <span class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Islamic Geo</span>
+            <span class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Tech</span>
+            <span class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">Calligraphy</span>
+          </div>
+
+          <div class="grid grid-cols-1 gap-gutter-sm">
+            <div class="rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+              <span class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">01. Islamic Geometric Lattice</span>
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="mono-sm">60fps</span>
+            </div>
+            <div class="rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+              <span class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">02. AI/ML Metrics Dashboard</span>
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="mono-sm">60fps</span>
+            </div>
+            <div class="rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+              <span class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">03. Thuluth Calligraphy Glow</span>
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="mono-sm">60fps</span>
+            </div>
+            <div class="rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+              <span class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">04. Glassmorphism App Showcase</span>
+              <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="mono-sm">60fps</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE: 1080x1920 @ 2x SUPERSAMPLED PREVIEW -->
+      <section class="bg-light-surface dark:bg-dark-surface p-gutter-lg flex flex-col items-center justify-between gap-gutter-md">
+        <div class="w-full max-w-md flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="px-gutter-sm py-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="mono-sm">1080×1920 @ 2x</span>
+            <span class="px-gutter-sm py-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="mono-sm">0 Dropped Frames</span>
+          </div>
+          <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Frame 0720 / 1800</span>
+        </div>
+
+        <!-- 9:16 RENDER PREVIEW -->
+        <div class="relative w-[276px] h-[490px] rounded-lg overflow-hidden border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl bg-gradient-to-br from-brand-purple to-brand-violet flex items-center justify-center">
+          <div class="absolute inset-0 geo-lattice opacity-10 pointer-events-none"></div>
+          <div class="absolute inset-0 film-grain-2pct pointer-events-none"></div>
+
+          <div class="relative z-10 px-gutter-lg text-center flex flex-col items-center gap-gutter-md">
+            <span class="px-gutter-md py-gutter-xs rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-mono text-mono-sm" data-design-text-token="mono-sm">GSAP 60FPS RENDER</span>
+            <h1 class="font-headline text-headline-md text-light-on-primary text-balance" data-design-text-token="headline-md">
+              Deen + Tech = Impact
+            </h1>
+            <p dir="rtl" class="reel-arabic text-headline-md text-brand-gold bg-dark-surface/55 px-gutter-sm rounded">
+              اقْرَأْ بِاسْمِ رَبِّكَ الَّذِي خَلَقَ
+            </p>
+            <p class="text-body-md text-dark-on-surface bg-dark-surface/55 px-gutter-sm py-gutter-xs rounded text-pretty" data-design-text-token="body-md">
+              Broadcast H.264 • CRF 18 • Anti-aliased sRGB
+            </p>
+          </div>
+        </div>
+
+        <!-- Frame-by-Frame Scrubber -->
+        <div class="w-full max-w-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-sm">Puppeteer Frame Scrubber</span>
+            <span id="frameReadout" class="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums" data-design-text-token="mono-sm">12.00s / 30.00s (1,800 frames)</span>
+          </div>
+          <input id="frameSlider" type="range" min="0" max="1800" value="720" class="w-full accent-brand-purple" aria-label="Frame scrubber">
+        </div>
+      </section>
+
+      <!-- RIGHT DOCK: BROADCAST SPECS & 9-STEP RENDER PIPELINE -->
+      <aside class="border-t lg:border-t-0 lg:border-l border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-md flex flex-col gap-gutter-md overflow-y-auto">
+        <article class="rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between">
+            <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Broadcast Specs</h2>
+            <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="mono-sm">Instagram Ready</span>
+          </header>
+          <div class="grid grid-cols-2 gap-gutter-sm text-body-md">
+            <div class="rounded bg-light-surface dark:bg-dark-surface p-gutter-sm border border-light-outline-variant dark:border-dark-outline-variant">
+              <div class="text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Codec / CRF</div>
+              <div class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="mono-sm">H.264 • CRF 18</div>
+            </div>
+            <div class="rounded bg-light-surface dark:bg-dark-surface p-gutter-sm border border-light-outline-variant dark:border-dark-outline-variant">
+              <div class="text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Bitrate</div>
+              <div class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="mono-sm">10 Mbps VBR</div>
+            </div>
+            <div class="rounded bg-light-surface dark:bg-dark-surface p-gutter-sm border border-light-outline-variant dark:border-dark-outline-variant">
+              <div class="text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Color Space</div>
+              <div class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="mono-sm">sRGB / bt.709</div>
+            </div>
+            <div class="rounded bg-light-surface dark:bg-dark-surface p-gutter-sm border border-light-outline-variant dark:border-dark-outline-variant">
+              <div class="text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Target Size</div>
+              <div class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="mono-sm">&lt; 50 MB MP4</div>
+            </div>
+          </div>
+          <pre class="rounded bg-light-surface dark:bg-dark-surface p-gutter-sm border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-primary dark:text-dark-primary overflow-x-auto">-r 60 -c:v libx264 -crf 18 -preset slow
+-pix_fmt yuv420p -movflags +faststart</pre>
+        </article>
+
+        <!-- 9-STEP RENDER PIPELINE -->
+        <article class="rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between">
+            <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">9-Step Render Pipeline</h2>
+            <span id="pipelineEta" class="font-mono text-mono-sm text-light-primary dark:text-dark-primary" data-design-text-token="mono-sm">Est. 1m 48s</span>
+          </header>
+
+          <ol id="pipelineList" class="flex flex-col gap-gutter-xs font-mono text-mono-sm">
+            <li data-step="1" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">1. Validate HTML/CSS &amp; GSAP</li>
+            <li data-step="2" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">2. Headless Chrome (1080×1920 @ 2x)</li>
+            <li data-step="3" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">3. Inject video-optimized CSS</li>
+            <li data-step="4" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">4. Execute GSAP frame-by-frame</li>
+            <li data-step="5" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">5. Puppeteer PNG capture (60fps)</li>
+            <li data-step="6" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">6. Sharp sharpen + 2% grain + dither</li>
+            <li data-step="7" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">7. FFmpeg H.264 CRF 18 encode</li>
+            <li data-step="8" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">8. Optimize &lt;50MB + bt.709</li>
+            <li data-step="9" class="px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant">9. Ready: MP4 Download URL</li>
+          </ol>
+
+          <button id="btnRunPipelineSide" type="button" class="w-full inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md">
+            <span class="material-symbols-outlined text-title-sm" aria-hidden="true">play_arrow</span>
+            <span data-design-text-token="label-md">Execute 9-Step Render</span>
+          </button>
+        </article>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    // Left tabs
+    const srcBtns = document.querySelectorAll("[data-src-tab]");
+    srcBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = btn.getAttribute("data-src-tab");
+        srcBtns.forEach((b) => {
+          const active = b.getAttribute("data-src-tab") === t;
+          b.setAttribute("aria-selected", active ? "true" : "false");
+          b.className = active
+            ? "px-gutter-sm py-gutter-xs rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm"
+            : "px-gutter-sm py-gutter-xs rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm";
+        });
+        document.getElementById("srcPanel-gsap").classList.toggle("hidden", t !== "gsap");
+        document.getElementById("srcPanel-gsap").classList.toggle("flex", t === "gsap");
+        document.getElementById("srcPanel-catalog").classList.toggle("hidden", t !== "catalog");
+        document.getElementById("srcPanel-catalog").classList.toggle("flex", t === "catalog");
+      });
+    });
+
+    // Frame scrubber
+    const frameSlider = document.getElementById("frameSlider");
+    const frameReadout = document.getElementById("frameReadout");
+    frameSlider.addEventListener("input", (e) => {
+      const f = Number(e.target.value);
+      const sec = (f / 60).toFixed(2);
+      frameReadout.textContent = `${sec}s / 30.00s (${f.toLocaleString()} / 1,800 frames)`;
+    });
+
+    // 9-Step Pipeline Simulation
+    function runPipeline() {
+      const items = document.querySelectorAll("#pipelineList li");
+      items.forEach((li) => {
+        li.className = "px-gutter-sm py-gutter-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface-variant dark:text-dark-on-surface-variant";
+      });
+      items.forEach((li, idx) => {
+        setTimeout(() => {
+          li.className = "px-gutter-sm py-gutter-xs rounded bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary";
+          if (idx === items.length - 1) {
+            document.getElementById("pipelineEta").textContent = "Done • 18.4 MB MP4";
+          }
+        }, idx * 280);
+      });
+    }
+    document.getElementById("btnRunPipelineHeader").addEventListener("click", runPipeline);
+    document.getElementById("btnRunPipelineSide").addEventListener("click", runPipeline);
+  </script>
+
+
+</body></html>

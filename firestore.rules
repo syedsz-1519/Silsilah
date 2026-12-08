@@ -1,0 +1,256 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-Deny Global Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        isValidStr(data.displayName, 1, 100) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        isValidStr(data.email, 3, 254) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReel(data, userId, reelId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'title',
+        'templateId',
+        'engineId',
+        'themeId',
+        'durationSec',
+        'headline',
+        'subtitle',
+        'arabicText',
+        'codeSnippet',
+        'ctaLabel',
+        'promptText',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'title',
+        'templateId',
+        'engineId',
+        'themeId',
+        'durationSec',
+        'headline',
+        'subtitle',
+        'arabicText',
+        'codeSnippet',
+        'ctaLabel',
+        'promptText',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == reelId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidStr(data.title, 1, 120) &&
+      isValidStr(data.templateId, 1, 80) &&
+      isValidStr(data.engineId, 1, 60) &&
+      isValidStr(data.themeId, 1, 80) &&
+      (data.durationSec is int || data.durationSec is float) &&
+      data.durationSec >= 5 &&
+      data.durationSec <= 120 &&
+      isValidStr(data.headline, 0, 200) &&
+      isValidStr(data.subtitle, 0, 300) &&
+      isValidStr(data.arabicText, 0, 300) &&
+      isValidStr(data.codeSnippet, 0, 2000) &&
+      isValidStr(data.ctaLabel, 0, 120) &&
+      isValidStr(data.promptText, 0, 500) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBrandTheme(data, userId, brandId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'name',
+        'bgStart',
+        'bgEnd',
+        'accentPrimary',
+        'accentSecondary',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'name',
+        'bgStart',
+        'bgEnd',
+        'accentPrimary',
+        'accentSecondary',
+        'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == brandId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidStr(data.name, 1, 80) &&
+      isValidStr(data.bgStart, 1, 20) &&
+      isValidStr(data.bgEnd, 1, 20) &&
+      isValidStr(data.accentPrimary, 1, 20) &&
+      isValidStr(data.accentSecondary, 1, 20) &&
+      data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/info {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidPrivateInfo(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+        allow delete: if false;
+      }
+
+      match /reels/{reelId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(reelId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(reelId) &&
+          isValidReel(incoming(), userId, reelId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(reelId) &&
+          isValidReel(incoming(), userId, reelId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'templateId',
+            'engineId',
+            'themeId',
+            'durationSec',
+            'headline',
+            'subtitle',
+            'arabicText',
+            'codeSnippet',
+            'ctaLabel',
+            'promptText',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(reelId);
+      }
+
+      match /brandThemes/{brandId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(brandId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(brandId) &&
+          isValidBrandTheme(incoming(), userId, brandId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(brandId) &&
+          isValidBrandTheme(incoming(), userId, brandId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'bgStart',
+            'bgEnd',
+            'accentPrimary',
+            'accentSecondary'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(brandId);
+      }
+    }
+  }
+}

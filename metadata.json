@@ -1,0 +1,6 @@
+{
+  "name": "Deen + Tech = Impact",
+  "description": "Interactive 11-scene 9:16 Instagram Reel and companion explorer uniting Islamic values with computer science, AI, and engineering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
