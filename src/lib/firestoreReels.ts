@@ -14,7 +14,12 @@ import {
   where,
 } from 'firebase/firestore';
 import type { GSAPEngineId } from '../gsap/TemplateContext';
-import type { ThemePalette } from '../types/animator';
+import type {
+  CreatorExportPreset,
+  ExportFormatId,
+  ExportQualityId,
+  ThemePalette,
+} from '../types/animator';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export interface CloudReelInput {
@@ -29,13 +34,43 @@ export interface CloudReelInput {
   codeSnippet: string;
   ctaLabel: string;
   promptText: string;
+  citationRef?: string;
+  citationStatus?: 'unverified' | 'verified' | 'warning';
+  originTemplateId?: string;
+  lineageChain?: string[];
 }
 
 export interface CloudReelRecord extends CloudReelInput {
   id: string;
   ownerId: string;
+  citationRef: string;
+  citationStatus: 'unverified' | 'verified' | 'warning';
+  originTemplateId: string;
+  lineageChain: string[];
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface SharedChainInput {
+  title: string;
+  templateId: string;
+  engineId: string;
+  themeId: string;
+  durationSec: number;
+  headline: string;
+  subtitle: string;
+  arabicText: string;
+  codeSnippet: string;
+  ctaLabel: string;
+  citationRef: string;
+  citationStatus: 'unverified' | 'verified' | 'warning';
+  attributionChain: string[];
+}
+
+export interface SharedChainRecord extends SharedChainInput {
+  chainId: string;
+  ownerId: string;
+  createdAtMs: number;
 }
 
 function sanitizeId(raw: string, fallbackPrefix: string): string {
@@ -143,18 +178,35 @@ export async function saveCloudReel(
     : `reel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const docPath = `users/${uid}/reels/${reelId}`;
 
+  const normalizedChain =
+    Array.isArray(input.lineageChain) && input.lineageChain.length > 0
+      ? input.lineageChain
+          .map((item) => clampStr(String(item), 120, 'Silsilah Root'))
+          .filter((item) => item.length >= 1)
+          .slice(0, 10)
+      : ['Silsilah Root Library', clampStr(input.title, 120, 'Untitled DeenTech Reel')];
+
+  const normalizedCitationStatus: 'unverified' | 'verified' | 'warning' =
+    input.citationStatus === 'verified' || input.citationStatus === 'warning'
+      ? input.citationStatus
+      : 'unverified';
+
   const sanitizedMutable = {
     title: clampStr(input.title, 120, 'Untitled DeenTech Reel'),
     templateId: clampStr(input.templateId, 80, 'digital-scholar'),
     engineId: clampStr(input.engineId, 60, 'digital-scholar'),
     themeId: clampStr(input.themeId, 80, 'emerald-circuit'),
-    durationSec: Math.max(5, Math.min(120, Math.round(input.durationSec || 15))),
+    durationSec: Math.max(5, Math.min(120, Math.round(input.durationSec || 60))),
     headline: clampStr(input.headline, 200, ''),
     subtitle: clampStr(input.subtitle, 300, ''),
     arabicText: clampStr(input.arabicText, 300, ''),
     codeSnippet: clampStr(input.codeSnippet, 2000, ''),
     ctaLabel: clampStr(input.ctaLabel, 120, ''),
     promptText: clampStr(input.promptText, 500, ''),
+    citationRef: clampStr(input.citationRef, 120, ''),
+    citationStatus: normalizedCitationStatus,
+    originTemplateId: clampStr(input.originTemplateId || input.templateId, 80, 'gsap-fusion-digital-scholar'),
+    lineageChain: normalizedChain.length > 0 ? normalizedChain : ['Silsilah Root Library'],
   };
 
   try {
@@ -201,6 +253,14 @@ export async function listCloudReels(uid: string): Promise<CloudReelRecord[]> {
     const snap = await getDocs(q);
     const rows: CloudReelRecord[] = snap.docs.map((d) => {
       const data = d.data();
+      const rawStatus = String(data.citationStatus ?? 'unverified');
+      const citationStatus: 'unverified' | 'verified' | 'warning' =
+        rawStatus === 'verified' || rawStatus === 'warning'
+          ? rawStatus
+          : 'unverified';
+      const lineageChain = Array.isArray(data.lineageChain)
+        ? data.lineageChain.map((s) => String(s)).slice(0, 10)
+        : ['Silsilah Root Library', String(data.title ?? 'Untitled Reel')];
       return {
         id: String(data.id ?? d.id),
         ownerId: String(data.ownerId ?? uid),
@@ -208,13 +268,17 @@ export async function listCloudReels(uid: string): Promise<CloudReelRecord[]> {
         templateId: String(data.templateId ?? 'digital-scholar'),
         engineId: String(data.engineId ?? 'digital-scholar'),
         themeId: String(data.themeId ?? 'emerald-circuit'),
-        durationSec: Number(data.durationSec ?? 15),
+        durationSec: Number(data.durationSec ?? 60),
         headline: String(data.headline ?? ''),
         subtitle: String(data.subtitle ?? ''),
         arabicText: String(data.arabicText ?? ''),
         codeSnippet: String(data.codeSnippet ?? ''),
         ctaLabel: String(data.ctaLabel ?? ''),
         promptText: String(data.promptText ?? ''),
+        citationRef: String(data.citationRef ?? ''),
+        citationStatus,
+        originTemplateId: String(data.originTemplateId ?? data.templateId ?? ''),
+        lineageChain,
         createdAtMs: toMillis(data.createdAt),
         updatedAtMs: toMillis(data.updatedAt),
       };
@@ -222,6 +286,99 @@ export async function listCloudReels(uid: string): Promise<CloudReelRecord[]> {
     return rows.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, collectionPath);
+  }
+}
+
+export async function publishSharedChain(
+  user: User,
+  input: SharedChainInput,
+): Promise<SharedChainRecord> {
+  await syncUserProfile(user);
+  const uid = user.uid;
+  const chainId = sanitizeId(
+    `chain-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    'chain',
+  );
+  const docPath = `sharedChains/${chainId}`;
+
+  const attributionChain =
+    Array.isArray(input.attributionChain) && input.attributionChain.length > 0
+      ? input.attributionChain
+          .map((s) => clampStr(String(s), 120, 'Silsilah Root Library'))
+          .filter((s) => s.length >= 1)
+          .slice(0, 10)
+      : ['Silsilah Root Library', clampStr(input.title, 120, 'Silsilah Chain')];
+
+  const payload = {
+    chainId,
+    ownerId: uid,
+    title: clampStr(input.title, 120, 'Silsilah Reel Chain'),
+    templateId: clampStr(input.templateId, 80, 'gsap-fusion-digital-scholar'),
+    engineId: clampStr(input.engineId, 60, 'digital-scholar'),
+    themeId: clampStr(input.themeId, 80, 'ramadan-nights'),
+    durationSec: Math.max(5, Math.min(60, Math.round(input.durationSec || 60))),
+    headline: clampStr(input.headline, 200, ''),
+    subtitle: clampStr(input.subtitle, 300, ''),
+    arabicText: clampStr(input.arabicText, 300, ''),
+    codeSnippet: clampStr(input.codeSnippet, 2000, ''),
+    ctaLabel: clampStr(input.ctaLabel, 120, ''),
+    citationRef: clampStr(input.citationRef, 120, ''),
+    citationStatus: (input.citationStatus === 'verified' || input.citationStatus === 'warning'
+      ? input.citationStatus
+      : 'unverified') as 'unverified' | 'verified' | 'warning',
+    attributionChain: attributionChain.length > 0 ? attributionChain : ['Silsilah Root Library'],
+  };
+
+  try {
+    await setDoc(doc(db, 'sharedChains', chainId), {
+      ...payload,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      ...payload,
+      createdAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function getSharedChain(
+  chainId: string,
+): Promise<SharedChainRecord | null> {
+  const safeId = sanitizeId(chainId, 'chain');
+  const docPath = `sharedChains/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'sharedChains', safeId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const rawStatus = String(data.citationStatus ?? 'unverified');
+    const citationStatus: 'unverified' | 'verified' | 'warning' =
+      rawStatus === 'verified' || rawStatus === 'warning'
+        ? rawStatus
+        : 'unverified';
+    return {
+      chainId: String(data.chainId ?? snap.id),
+      ownerId: String(data.ownerId ?? ''),
+      title: String(data.title ?? 'Silsilah Shared Chain'),
+      templateId: String(data.templateId ?? 'gsap-fusion-digital-scholar'),
+      engineId: String(data.engineId ?? 'digital-scholar'),
+      themeId: String(data.themeId ?? 'ramadan-nights'),
+      durationSec: Math.max(5, Math.min(60, Number(data.durationSec ?? 60))),
+      headline: String(data.headline ?? ''),
+      subtitle: String(data.subtitle ?? ''),
+      arabicText: String(data.arabicText ?? ''),
+      codeSnippet: String(data.codeSnippet ?? ''),
+      ctaLabel: String(data.ctaLabel ?? ''),
+      citationRef: String(data.citationRef ?? ''),
+      citationStatus,
+      attributionChain: Array.isArray(data.attributionChain)
+        ? data.attributionChain.map((s) => String(s)).slice(0, 10)
+        : ['Silsilah Root Library'],
+      createdAtMs: toMillis(data.createdAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
   }
 }
 
@@ -302,5 +459,117 @@ export async function listCloudBrandThemes(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, collectionPath);
+  }
+}
+
+function normalizePresetQuality(val: unknown): ExportQualityId {
+  if (
+    val === 'standard' ||
+    val === 'hd' ||
+    val === 'ultra' ||
+    val === 'prores4k'
+  ) {
+    return val;
+  }
+  return 'hd';
+}
+
+function normalizePresetFormat(val: unknown): ExportFormatId {
+  if (
+    val === 'mp4' ||
+    val === 'mov' ||
+    val === 'webm' ||
+    val === 'gif' ||
+    val === 'png-zip'
+  ) {
+    return val;
+  }
+  return 'mp4';
+}
+
+export async function saveCloudExportPreset(
+  user: User,
+  preset: CreatorExportPreset,
+): Promise<CreatorExportPreset> {
+  await syncUserProfile(user);
+  const uid = user.uid;
+  const presetId = sanitizeId(preset.id || `preset-${Date.now()}`, 'preset');
+  const docPath = `users/${uid}/exportPresets/${presetId}`;
+
+  const quality = normalizePresetQuality(preset.quality);
+  const format = normalizePresetFormat(preset.format);
+  const crf = Math.max(15, Math.min(24, Math.round(Number(preset.crf) || 18)));
+  const name = clampStr(preset.name, 80, 'Custom Export Preset');
+
+  const payload = {
+    id: presetId,
+    ownerId: uid,
+    name,
+    quality,
+    format,
+    crf,
+    includeAudio: Boolean(preset.includeAudio),
+    showWatermark: Boolean(preset.showWatermark),
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'exportPresets', presetId), payload);
+    return {
+      id: presetId,
+      name,
+      quality,
+      format,
+      crf,
+      includeAudio: payload.includeAudio,
+      showWatermark: payload.showWatermark,
+      createdAtMs: preset.createdAtMs || Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function listCloudExportPresets(
+  uid: string,
+): Promise<CreatorExportPreset[]> {
+  const collectionPath = `users/${uid}/exportPresets`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'exportPresets'),
+      where('ownerId', '==', uid),
+      limit(25),
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id ?? d.id),
+          name: String(data.name ?? 'Creator Preset'),
+          quality: normalizePresetQuality(data.quality),
+          format: normalizePresetFormat(data.format),
+          crf: Math.max(15, Math.min(24, Math.round(Number(data.crf ?? 18)))),
+          includeAudio: Boolean(data.includeAudio ?? true),
+          showWatermark: Boolean(data.showWatermark ?? true),
+          createdAtMs: toMillis(data.createdAt),
+        };
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, collectionPath);
+  }
+}
+
+export async function deleteCloudExportPreset(
+  uid: string,
+  presetId: string,
+): Promise<void> {
+  const safeId = sanitizeId(presetId, 'preset');
+  const docPath = `users/${uid}/exportPresets/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'exportPresets', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
   }
 }

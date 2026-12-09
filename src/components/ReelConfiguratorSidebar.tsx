@@ -1,17 +1,26 @@
 import {
+  AlertTriangle,
   AudioLines,
+  BookOpenCheck,
   Captions,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
+  ExternalLink,
   Film,
+  GitBranch,
   History,
   ImagePlus,
+  Layers,
   Loader2,
+  Lock,
   Music2,
   Palette,
   Pencil,
   Play,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Square,
@@ -32,7 +41,16 @@ import {
 } from '../data/studioPresets';
 import { buildAmbientPadWavDataUrl } from '../engine/audioSynthClient';
 import {
+  serializeCaptionsToSrt,
+  type CaptionCue,
+  type CaptionSourceMode,
+  type KaraokeStyleId,
+} from '../engine/autoCaptions';
+import { auth } from '../lib/firebase';
+import { publishSharedChain } from '../lib/firestoreReels';
+import {
   useReelStore,
+  type CitationSourceType,
   type ConfiguratorTab,
   type VoiceLanguage,
 } from '../store/useReelStore';
@@ -43,6 +61,9 @@ interface ReelConfiguratorSidebarProps {
   onGenerateReel: () => void;
   onCancelRender: () => void;
   ffmpegAvailable: boolean;
+  captions?: CaptionCue[];
+  currentTimeSec?: number;
+  onSeekTime?: (sec: number) => void;
 }
 
 const FEATURED_TEMPLATE_IDS = [
@@ -62,6 +83,9 @@ export function ReelConfiguratorSidebar({
   onGenerateReel,
   onCancelRender,
   ffmpegAvailable,
+  captions = [],
+  currentTimeSec = 0,
+  onSeekTime,
 }: ReelConfiguratorSidebarProps) {
   const {
     configuratorTab,
@@ -76,14 +100,24 @@ export function ReelConfiguratorSidebar({
     avatarId,
     customAvatarDataUrl,
     autoCaptionsEnabled,
+    captionStyle,
+    captionSourceMode,
+    customCaptionText,
+    chapters,
+    citation,
+    showCitationBadge,
+    uthmaniLock,
+    lineage,
     themeId,
     fontPairingId,
+    arabicFont,
     watermarkEnabled,
     watermarkText,
     watermarkPosition,
     voiceId,
     voiceLanguage,
     voiceSpeed,
+    voicePitch,
     autoPaceVoice,
     smartTrimToVoice,
     musicMood,
@@ -98,6 +132,10 @@ export function ReelConfiguratorSidebar({
     renderedOutput,
     projectHistory,
     patchConfig,
+    updateChapter,
+    applyDurationPreset,
+    patchCitation,
+    setLineage,
     setVoiceoverDataUrl,
     loadHistoryEntry,
     removeHistoryEntry,
@@ -109,6 +147,9 @@ export function ReelConfiguratorSidebar({
   const [isSynthPreviewing, setIsSynthPreviewing] = useState(false);
   const [isBgmPlaying, setIsBgmPlaying] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [isVerifyingCitation, setIsVerifyingCitation] = useState(false);
+  const [copiedChainLink, setCopiedChainLink] = useState(false);
+  const [publishingChain, setPublishingChain] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -203,6 +244,169 @@ export function ReelConfiguratorSidebar({
     }
   };
 
+  const handleVerifyCitation = async () => {
+    if (citation.sourceType === 'none') {
+      patchCitation({
+        status: 'unverified',
+        gradingLabel: 'Citation badge disabled',
+        checkedAt: null,
+      });
+      return;
+    }
+
+    const refQuery = citation.reference.trim();
+    if (!refQuery && !arabicText.trim()) {
+      addToast({
+        kind: 'warning',
+        title: 'Enter a Reference',
+        message: 'Provide a Surah:Ayah (e.g. 20:114) or Hadith book & number.',
+      });
+      return;
+    }
+
+    setIsVerifyingCitation(true);
+    try {
+      const resp = await fetch('/api/islamic/verify-citation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceType: citation.sourceType,
+          reference: refQuery,
+          arabicText,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        status?: 'verified' | 'warning';
+        sourceType?: CitationSourceType;
+        reference?: string;
+        arabicVerifiedText?: string;
+        translationSnippet?: string;
+        gradingLabel?: string;
+        sourceUrl?: string;
+        checkedAt?: string;
+        error?: string;
+      };
+
+      if (!resp.ok || !data.ok) {
+        patchCitation({
+          status: 'warning',
+          gradingLabel: data.error || 'Could not confirm source — check reference.',
+          checkedAt: new Date().toISOString(),
+        });
+        addToast({
+          kind: 'warning',
+          title: 'Verification Needs Review',
+          message: data.error || 'Verify Surah:Ayah or Hadith grading manually.',
+        });
+        return;
+      }
+
+      patchCitation({
+        status: data.status ?? 'verified',
+        sourceType: data.sourceType ?? citation.sourceType,
+        reference: data.reference || refQuery,
+        arabicVerifiedText: data.arabicVerifiedText || '',
+        translationSnippet: data.translationSnippet || '',
+        gradingLabel: data.gradingLabel || 'Verified reference',
+        sourceUrl: data.sourceUrl || '',
+        checkedAt: data.checkedAt || new Date().toISOString(),
+      });
+
+      addToast({
+        kind: data.status === 'verified' ? 'success' : 'warning',
+        title:
+          data.status === 'verified'
+            ? 'Source Verified'
+            : 'Source Flagged for Review',
+        message: `${data.reference || refQuery} · ${data.gradingLabel || ''}`,
+      });
+    } catch {
+      addToast({
+        kind: 'error',
+        title: 'Citation Check Failed',
+        message: 'Could not connect to /api/islamic/verify-citation.',
+      });
+    } finally {
+      setIsVerifyingCitation(false);
+    }
+  };
+
+  const handleCopySilsilahLink = async () => {
+    const params = new URLSearchParams({
+      silsilah: selectedTemplateId,
+      dur: String(durationSec),
+      origin: lineage.originTitle,
+    });
+    if (citation.sourceType !== 'none' && citation.reference.trim()) {
+      params.set('cit', citation.reference.trim());
+      params.set('src', citation.sourceType);
+    }
+    const shareUrl = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedChainLink(true);
+      window.setTimeout(() => setCopiedChainLink(false), 2400);
+      addToast({
+        kind: 'success',
+        title: 'Silsilah Attribution Link Copied',
+        message: 'Share this URL to let creators remix with Isnad attribution.',
+      });
+    } catch {
+      addToast({
+        kind: 'info',
+        title: 'Share URL Ready',
+        message: shareUrl,
+      });
+    }
+  };
+
+  const handlePublishPublicChain = async () => {
+    const user = auth.currentUser;
+    if (!user) {
+      addToast({
+        kind: 'warning',
+        title: 'Sign In Required',
+        message: 'Sign in via Cloud Reels to publish a permanent public Silsilah chain ID.',
+      });
+      return;
+    }
+    setPublishingChain(true);
+    try {
+      const tpl = GSAP_PRESET_TEMPLATES.find((t) => t.id === selectedTemplateId);
+      const published = await publishSharedChain(user, {
+        title: projectName || headline || 'Silsilah Reel Chain',
+        templateId: selectedTemplateId,
+        engineId: tpl?.engineId ?? 'digital-scholar',
+        themeId,
+        durationSec,
+        headline,
+        subtitle,
+        arabicText,
+        codeSnippet: useReelStore.getState().codeSnippet,
+        ctaLabel,
+        citationRef: citation.reference,
+        citationStatus: citation.status,
+        attributionChain: lineage.attributionChain,
+      });
+      const chainUrl = `${window.location.origin}${window.location.pathname}?chainId=${encodeURIComponent(published.chainId)}`;
+      await navigator.clipboard.writeText(chainUrl).catch(() => {});
+      addToast({
+        kind: 'success',
+        title: 'Published Silsilah Chain',
+        message: `Chain link copied (?chainId=${published.chainId}).`,
+      });
+    } catch (err) {
+      addToast({
+        kind: 'error',
+        title: 'Chain Publish Failed',
+        message: err instanceof Error ? err.message : 'Unable to publish shared chain.',
+      });
+    } finally {
+      setPublishingChain(false);
+    }
+  };
+
   const handleAvatarUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -263,6 +467,7 @@ export function ReelConfiguratorSidebar({
             text: speechText.slice(0, 750),
             voiceKey: voiceId,
             voiceSpeed,
+            voicePitch,
             language: voiceLanguage,
           }),
         });
@@ -351,6 +556,37 @@ export function ReelConfiguratorSidebar({
     }
   };
 
+  const handleDownloadSrt = () => {
+    if (captions.length === 0) {
+      addToast({
+        kind: 'warning',
+        title: 'No Captions to Export',
+        message: 'Enable Burn-in Auto-Captions or enter narration lines first.',
+      });
+      return;
+    }
+    const srtContent = serializeCaptionsToSrt(captions);
+    const slug =
+      (projectName || headline || 'deentech-reel')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'deentech-reel';
+    const blob = new Blob([srtContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}-captions.srt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    addToast({
+      kind: 'success',
+      title: 'Exported .srt Subtitles',
+      message: `${captions.length} synced karaoke cues saved as ${slug}-captions.srt.`,
+    });
+  };
+
   const isRendering = renderStatus === 'rendering';
 
   const TABS: { id: ConfiguratorTab; label: string; icon: typeof Wand2 }[] = [
@@ -361,12 +597,12 @@ export function ReelConfiguratorSidebar({
   ];
 
   return (
-    <aside className="flex h-full flex-col border-b border-slate-800/80 bg-slate-900/90 backdrop-blur-xl lg:border-r lg:border-b-0">
-      {/* Sidebar Brand Header + Inline Project Name + Tabs */}
-      <div className="border-b border-slate-800/80 px-4 pt-4 pb-3">
+    <aside className="flex h-full flex-col border-b border-[#E5E3DC] bg-[#F3F1EC] text-[#18181B] lg:border-r lg:border-b-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE]">
+      {/* Sidebar Header + Inline Project Name + Tabs */}
+      <div className="border-b border-[#E5E3DC] px-4 pt-4 pb-3 dark:border-[#2F2F2C]">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold tracking-wider text-emerald-400 uppercase">
+            <p className="text-[11px] font-medium text-[#0F766E] dark:text-[#34D399]">
               Reel Configurator
             </p>
             {isEditingName ? (
@@ -379,7 +615,7 @@ export function ReelConfiguratorSidebar({
                   if (e.key === 'Enter') setIsEditingName(false);
                 }}
                 autoFocus
-                className="w-full border-b border-emerald-400 bg-transparent text-sm font-bold text-white focus:outline-none"
+                className="w-full border-b border-[#0F766E] bg-transparent text-sm font-semibold text-[#18181B] focus:outline-none dark:border-[#34D399] dark:text-[#F4F3EE]"
               />
             ) : (
               <button
@@ -388,19 +624,19 @@ export function ReelConfiguratorSidebar({
                 className="group flex max-w-full cursor-pointer items-center gap-1.5 text-left"
                 title="Click to rename project"
               >
-                <span className="truncate text-sm font-bold text-white group-hover:text-emerald-300">
+                <span className="truncate text-sm font-semibold text-[#18181B] group-hover:text-[#0F766E] dark:text-[#F4F3EE] dark:group-hover:text-[#34D399]">
                   {projectName || 'Untitled Reel'}
                 </span>
-                <Pencil className="h-3 w-3 shrink-0 text-slate-500 group-hover:text-emerald-300" />
+                <Pencil className="h-3 w-3 shrink-0 text-[#8D8B84] group-hover:text-[#0F766E] dark:group-hover:text-[#34D399]" />
               </button>
             )}
           </div>
-          <span className="shrink-0 rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-code text-[10px] font-semibold text-amber-300">
+          <span className="shrink-0 font-code text-[10px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
             @deen.and.tech
           </span>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-slate-950/80 p-1">
+        <div className="grid grid-cols-4 gap-1 rounded-xl border border-[#E5E3DC] bg-[#EAE7DF]/70 p-1 dark:border-[#2F2F2C] dark:bg-[#141413]">
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = configuratorTab === t.id;
@@ -409,10 +645,10 @@ export function ReelConfiguratorSidebar({
                 key={t.id}
                 type="button"
                 onClick={() => setConfiguratorTab(t.id)}
-                className={`flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition ${
+                className={`flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
                   active
-                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                    : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                    ? 'bg-white text-[#0F766E] shadow-2xs dark:bg-[#262623] dark:text-[#34D399]'
+                    : 'text-[#6B6A65] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-[#F4F3EE]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -428,19 +664,19 @@ export function ReelConfiguratorSidebar({
         {configuratorTab === 'content' && (
           <>
             {/* AI Prompt Box + Magic Enhance */}
-            <section className="rounded-xl border border-slate-800 bg-slate-950/55 p-3.5 backdrop-blur-md">
+            <section className="rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <label
                   htmlFor="saas-prompt-input"
-                  className="text-xs font-semibold text-slate-200"
+                  className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]"
                 >
-                  AI Prompt & Concept
+                  AI Prompt &amp; Concept
                 </label>
                 <button
                   type="button"
                   onClick={() => void handleMagicEnhance()}
                   disabled={isEnhancing}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F766E] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#0D655E] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#10B981] dark:text-[#042F2E]"
                 >
                   {isEnhancing ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -456,55 +692,304 @@ export function ReelConfiguratorSidebar({
                 onChange={(e) => patchConfig({ prompt: e.target.value })}
                 rows={3}
                 placeholder="Describe your Islamic-tech reel idea (e.g. Build AI tools with sincere Niyyah & Barakah)..."
-                className="w-full resize-none rounded-lg border border-slate-700/80 bg-slate-900/90 px-3 py-2 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+                className="w-full resize-none rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-2 text-xs leading-relaxed text-[#18181B] placeholder:text-[#8D8B84] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE] dark:placeholder:text-[#7C7B75]"
               />
 
               {/* Headline, Subtitle, Arabic */}
               <div className="mt-3 space-y-2.5">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  <label className="mb-1 block text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
                     Hook Headline
                   </label>
                   <input
                     type="text"
                     value={headline}
                     onChange={(e) => patchConfig({ headline: e.target.value })}
-                    className="w-full rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  <label className="mb-1 block text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
                     Supporting Insight
                   </label>
                   <input
                     type="text"
                     value={subtitle}
                     onChange={(e) => patchConfig({ subtitle: e.target.value })}
-                    className="w-full rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                    Arabic Verse / Calligraphy
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
+                      Arabic Verse / Calligraphy
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => patchConfig({ uthmaniLock: !uthmaniLock })}
+                      className={`inline-flex cursor-pointer items-center gap-1 font-code text-[10px] font-semibold transition ${
+                        uthmaniLock
+                          ? 'text-[#0F766E] dark:text-[#34D399]'
+                          : 'text-[#8D8B84] hover:text-[#18181B]'
+                      }`}
+                      title="Enforce RTL Unicode isolation and Uthmani script rendering"
+                    >
+                      <Lock className="h-3 w-3" />
+                      <span>{uthmaniLock ? 'Uthmani RTL Locked' : 'RTL Lock Off'}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     dir="rtl"
                     value={arabicText}
                     onChange={(e) => patchConfig({ arabicText: e.target.value })}
-                    className="font-arabic w-full rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-sm text-amber-300 focus:border-amber-400 focus:outline-none"
+                    style={{
+                      fontFamily: `'${arabicFont}', 'Amiri Quran', 'Amiri', serif`,
+                      unicodeBidi: uthmaniLock ? 'isolate' : undefined,
+                    }}
+                    className="font-arabic w-full rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-1.5 text-sm leading-relaxed text-[#8A6A00] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-amber-300"
                   />
                 </div>
+              </div>
+            </section>
+
+            {/* Sacred Source & Citation Verifier */}
+            <section className="space-y-3 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <BookOpenCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                  <span>Source &amp; Citation Verifier</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 font-code text-[10px] font-semibold ${
+                    citation.status === 'verified'
+                      ? 'text-[#0F766E] dark:text-[#34D399]'
+                      : citation.status === 'warning'
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-[#8D8B84]'
+                  }`}
+                >
+                  {citation.status === 'verified' ? (
+                    <ShieldCheck className="h-3 w-3" />
+                  ) : citation.status === 'warning' ? (
+                    <AlertTriangle className="h-3 w-3" />
+                  ) : null}
+                  <span>
+                    {citation.status === 'verified'
+                      ? 'Verified'
+                      : citation.status === 'warning'
+                        ? 'Review'
+                        : 'Unchecked'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'quran', label: 'Quran' },
+                    { id: 'hadith', label: 'Hadith' },
+                    { id: 'scholar', label: 'Scholar' },
+                    { id: 'none', label: 'None' },
+                  ] as const
+                ).map((src) => (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() =>
+                      patchCitation({
+                        sourceType: src.id,
+                        status: 'unverified',
+                      })
+                    }
+                    className={`cursor-pointer rounded-lg border py-1 text-[11px] font-semibold transition whitespace-nowrap ${
+                      citation.sourceType === src.id
+                        ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-[#34D399] dark:bg-[#10B981]/15 dark:text-[#34D399]'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] text-[#6B6A65] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#A1A09A]'
+                    }`}
+                  >
+                    {src.label}
+                  </button>
+                ))}
+              </div>
+
+              {citation.sourceType !== 'none' && (
+                <>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={citation.reference}
+                      onChange={(e) =>
+                        patchCitation({
+                          reference: e.target.value,
+                          status: 'unverified',
+                        })
+                      }
+                      placeholder={
+                        citation.sourceType === 'quran'
+                          ? 'Surah:Ayah (e.g. 20:114)'
+                          : 'e.g. Sahih al-Bukhari 1'
+                      }
+                      className="min-w-0 flex-1 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleVerifyCitation()}
+                      disabled={isVerifyingCitation}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#0F766E] px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#0D655E] disabled:opacity-50 whitespace-nowrap dark:bg-[#10B981] dark:text-[#042F2E]"
+                    >
+                      {isVerifyingCitation ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="h-3 w-3" />
+                      )}
+                      <span>{isVerifyingCitation ? 'Checking...' : 'Verify Source'}</span>
+                    </button>
+                  </div>
+
+                  {citation.gradingLabel && (
+                    <div className="space-y-1.5 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] p-2.5 text-[11px] dark:border-[#2F2F2C] dark:bg-[#141413]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                          {citation.gradingLabel}
+                        </span>
+                        {citation.sourceUrl && (
+                          <a
+                            href={citation.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1 font-code text-[10px] font-semibold text-[#0F766E] hover:underline dark:text-[#34D399]"
+                          >
+                            <span>Source</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                      </div>
+                      {citation.translationSnippet && (
+                        <p className="text-[11px] leading-relaxed text-[#52524E] dark:text-[#A1A09A]">
+                          “{citation.translationSnippet}”
+                        </p>
+                      )}
+                      {citation.arabicVerifiedText && (
+                        <div className="flex items-center justify-between gap-2 border-t border-[#E5E3DC] pt-1.5 dark:border-[#2F2F2C]">
+                          <span
+                            dir="rtl"
+                            style={{ fontFamily: `'Amiri Quran', 'Amiri', serif` }}
+                            className="truncate text-xs text-[#8A6A00] dark:text-amber-300"
+                          >
+                            {citation.arabicVerifiedText}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              patchConfig({
+                                arabicText: citation.arabicVerifiedText,
+                                uthmaniLock: true,
+                              });
+                              addToast({
+                                kind: 'success',
+                                title: 'Applied Uthmani Script',
+                                message: 'Arabic verse & RTL lock updated on 9:16 stage.',
+                              });
+                            }}
+                            className="shrink-0 cursor-pointer rounded-md border border-[#0F766E]/35 bg-[#0F766E]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0F766E] hover:bg-[#0F766E]/15 whitespace-nowrap dark:border-[#34D399]/35 dark:text-[#34D399]"
+                          >
+                            Apply Uthmani
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+
+            {/* 60-Second Multi-Scene Chapters & Duration Presets */}
+            <section className="space-y-2.5 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <Layers className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                  <span>60s Chapter Arc</span>
+                </span>
+                <span className="font-code text-[11px] font-semibold text-[#0F766E] tabular-nums dark:text-[#34D399]">
+                  {durationSec}s · {chapters.length} chapters
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {([15, 30, 45, 60] as const).map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => applyDurationPreset(sec)}
+                    className={`cursor-pointer rounded-lg border py-1 font-code text-[11px] font-semibold transition tabular-nums ${
+                      durationSec === sec
+                        ? 'border-[#0F766E] bg-[#0F766E] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#042F2E]'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] text-[#52524E] hover:border-[#0F766E]/50 dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#A1A09A]'
+                    }`}
+                  >
+                    {sec}s
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-2">
+                {chapters.map((ch) => (
+                  <div
+                    key={ch.id}
+                    className="space-y-1.5 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] p-2 dark:border-[#2F2F2C] dark:bg-[#141413]"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={ch.title}
+                        onChange={(e) =>
+                          updateChapter(ch.id, { title: e.target.value })
+                        }
+                        aria-label="Chapter title"
+                        className="min-w-0 flex-1 bg-transparent text-[11px] font-semibold text-[#18181B] focus:outline-none dark:text-[#F4F3EE]"
+                      />
+                      <div className="flex items-center gap-1 rounded border border-[#E5E3DC] bg-white px-1.5 py-0.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
+                        <input
+                          type="number"
+                          min={2}
+                          max={45}
+                          value={ch.durationSec}
+                          onChange={(e) =>
+                            updateChapter(ch.id, {
+                              durationSec: Math.max(
+                                2,
+                                Math.min(45, Number(e.target.value) || 2),
+                              ),
+                            })
+                          }
+                          aria-label={`${ch.title} duration seconds`}
+                          className="w-9 bg-transparent text-right font-code text-[11px] font-semibold text-[#0F766E] tabular-nums focus:outline-none dark:text-[#34D399]"
+                        />
+                        <span className="font-code text-[10px] text-[#8D8B84]">s</span>
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={ch.summary}
+                      onChange={(e) =>
+                        updateChapter(ch.id, { summary: e.target.value })
+                      }
+                      placeholder="Scene beat summary..."
+                      className="w-full bg-transparent text-[10px] text-[#6B6A65] focus:outline-none dark:text-[#A1A09A]"
+                    />
+                  </div>
+                ))}
               </div>
             </section>
 
             {/* Horizontal Live Template Selector */}
             <section>
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">
+                <span className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                   Visual Template
                 </span>
-                <span className="text-[11px] text-slate-400">
+                <span className="text-[11px] text-[#6B6A65] dark:text-[#A1A09A]">
                   Scroll · Live 9:16 thumbnails
                 </span>
               </div>
@@ -524,7 +1009,14 @@ export function ReelConfiguratorSidebar({
                         codeSnippet: tpl.data.codeSnippet || '',
                         ctaLabel: tpl.data.ctaLabel || ctaLabel,
                         badge: tpl.data.badge,
-                        durationSec: Math.min(30, tpl.durationSec),
+                        durationSec: Math.min(60, Math.max(15, tpl.durationSec)),
+                      });
+                      setLineage({
+                        originTemplateId: tpl.id,
+                        originTitle: tpl.name,
+                        chainSlug: `silsilah-${tpl.engineId}`,
+                        attributionChain: ['Silsilah Root Library', tpl.name],
+                        remixDepth: 1,
                       });
                     }}
                   />
@@ -533,18 +1025,18 @@ export function ReelConfiguratorSidebar({
             </section>
 
             {/* Consistent Character & Auto-Captions */}
-            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/55 p-3.5">
+            <section className="space-y-3 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                  <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <UserCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
                   <span>Character Consistency</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:border-emerald-400"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#E5E3DC] bg-[#FAF9F5] px-2 py-1 text-[11px] font-medium text-[#18181B] transition hover:border-[#0F766E] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
                 >
-                  <ImagePlus className="h-3 w-3 text-amber-300" />
+                  <ImagePlus className="h-3 w-3 text-[#8A6A00] dark:text-amber-300" />
                   <span>Upload Face</span>
                 </button>
                 <input
@@ -560,7 +1052,7 @@ export function ReelConfiguratorSidebar({
                 value={avatarId}
                 onChange={(e) => patchConfig({ avatarId: e.target.value })}
                 aria-label="Select character avatar ID"
-                className="w-full rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-2 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
+                className="w-full rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-2 text-xs text-[#18181B] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
               >
                 {CONSISTENT_AVATARS.map((av) => (
                   <option key={av.id} value={av.id}>
@@ -570,21 +1062,21 @@ export function ReelConfiguratorSidebar({
               </select>
 
               {customAvatarDataUrl && (
-                <div className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5">
+                <div className="flex items-center justify-between rounded-lg border border-[#0F766E]/30 bg-[#0F766E]/5 px-2.5 py-1.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
                   <div className="flex items-center gap-2">
                     <img
                       src={customAvatarDataUrl}
                       alt="Custom character reference"
-                      className="h-7 w-7 rounded-full border border-amber-400 object-cover"
+                      className="h-7 w-7 rounded-full border border-[#0F766E] object-cover dark:border-amber-400"
                     />
-                    <span className="text-[11px] font-medium text-emerald-300">
+                    <span className="text-[11px] font-medium text-[#0F766E] dark:text-emerald-300">
                       Custom portrait overlay active
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => patchConfig({ customAvatarDataUrl: null })}
-                    className="cursor-pointer text-[11px] text-slate-400 hover:text-white"
+                    className="cursor-pointer text-[11px] text-[#6B6A65] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-white"
                   >
                     Remove
                   </button>
@@ -592,9 +1084,9 @@ export function ReelConfiguratorSidebar({
               )}
 
               {/* Auto-Captions Toggle */}
-              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
-                <span className="flex items-center gap-2 text-xs font-medium text-slate-200">
-                  <Captions className="h-3.5 w-3.5 text-amber-300" />
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-2 dark:border-[#2F2F2C] dark:bg-[#141413]">
+                <span className="flex items-center gap-2 text-xs font-medium text-[#18181B] dark:text-[#F4F3EE]">
+                  <Captions className="h-3.5 w-3.5 text-[#8A6A00] dark:text-amber-300" />
                   <span>Burn-in Auto-Captions</span>
                 </span>
                 <input
@@ -603,9 +1095,133 @@ export function ReelConfiguratorSidebar({
                   onChange={(e) =>
                     patchConfig({ autoCaptionsEnabled: e.target.checked })
                   }
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-[#0F766E] dark:accent-emerald-500"
                 />
               </label>
+
+              {/* Word-Level Kinetic Karaoke Inspector + .srt Export */}
+              {autoCaptionsEnabled && (
+                <div className="space-y-2.5 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] p-2.5 dark:border-[#2F2F2C] dark:bg-[#141413]">
+                  <div className="space-y-1">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#6B6A65] dark:text-[#A1A09A]">
+                      Karaoke Style
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'karaoke-gold', label: 'Gold Glow' },
+                          { id: 'emerald-spot', label: 'Emerald Spot' },
+                          { id: 'editorial-bar', label: 'Editorial Bar' },
+                        ] as { id: KaraokeStyleId; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => patchConfig({ captionStyle: opt.id })}
+                          className={`cursor-pointer rounded-md border px-1.5 py-1 text-[10px] font-semibold whitespace-nowrap shrink-0 transition ${
+                            captionStyle === opt.id
+                              ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-[#34D399] dark:bg-[#10B981]/15 dark:text-[#34D399]'
+                              : 'border-[#E5E3DC] bg-white text-[#52524E] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#21211F] dark:text-[#A1A09A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#6B6A65] dark:text-[#A1A09A]">
+                      Caption Source
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'script', label: 'Narration' },
+                          { id: 'bilingual', label: 'Bilingual' },
+                          { id: 'custom', label: 'Custom' },
+                        ] as { id: CaptionSourceMode; label: string }[]
+                      ).map((src) => (
+                        <button
+                          key={src.id}
+                          type="button"
+                          onClick={() => patchConfig({ captionSourceMode: src.id })}
+                          className={`cursor-pointer rounded-md border px-1.5 py-1 text-[10px] font-semibold whitespace-nowrap shrink-0 transition ${
+                            captionSourceMode === src.id
+                              ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-[#34D399] dark:bg-[#10B981]/15 dark:text-[#34D399]'
+                              : 'border-[#E5E3DC] bg-white text-[#52524E] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#21211F] dark:text-[#A1A09A]'
+                          }`}
+                        >
+                          {src.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {captionSourceMode === 'custom' && (
+                    <textarea
+                      value={customCaptionText}
+                      onChange={(e) =>
+                        patchConfig({ customCaptionText: e.target.value })
+                      }
+                      rows={3}
+                      placeholder="Enter custom lines (one line per phrase; supports English & Arabic)..."
+                      className="w-full resize-none rounded-md border border-[#E5E3DC] bg-white px-2.5 py-1.5 text-[11px] leading-relaxed text-[#18181B] placeholder:text-[#8D8B84] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#21211F] dark:text-[#F4F3EE]"
+                    />
+                  )}
+
+                  <div className="flex items-center justify-between pt-0.5">
+                    <span className="font-code text-[10px] font-medium text-[#6B6A65] tabular-nums dark:text-[#A1A09A]">
+                      {captions.length} synced cues · click to seek
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSrt}
+                      disabled={captions.length === 0}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[#E5E3DC] bg-white px-2 py-1 text-[10px] font-semibold text-[#0F766E] transition hover:border-[#0F766E] disabled:opacity-50 whitespace-nowrap dark:border-[#2F2F2C] dark:bg-[#21211F] dark:text-[#34D399]"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>Export .srt</span>
+                    </button>
+                  </div>
+
+                  {captions.length > 0 && (
+                    <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                      {captions.map((cue) => {
+                        const isActiveCue =
+                          currentTimeSec >= cue.startSec &&
+                          currentTimeSec < cue.endSec;
+                        return (
+                          <button
+                            key={cue.id}
+                            type="button"
+                            onClick={() => onSeekTime?.(cue.startSec)}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2 py-1 text-left transition ${
+                              isActiveCue
+                                ? 'border-[#0F766E]/60 bg-[#0F766E]/10 dark:border-emerald-400/50 dark:bg-emerald-500/15'
+                                : 'border-[#E5E3DC] bg-white hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#21211F]'
+                            }`}
+                          >
+                            <span className="shrink-0 font-code text-[10px] text-[#6B6A65] tabular-nums dark:text-[#A1A09A]">
+                              {cue.startSec.toFixed(1)}s–{cue.endSec.toFixed(1)}s
+                            </span>
+                            <span
+                              dir={cue.isRtl ? 'rtl' : 'ltr'}
+                              className={`min-w-0 flex-1 truncate text-[11px] font-medium ${
+                                isActiveCue
+                                  ? 'text-[#0F766E] dark:text-[#34D399]'
+                                  : 'text-[#18181B] dark:text-[#F4F3EE]'
+                              } ${cue.isRtl ? 'font-arabic text-right' : ''}`}
+                            >
+                              {cue.text}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           </>
         )}
@@ -615,10 +1231,10 @@ export function ReelConfiguratorSidebar({
             {/* 5 Curated Themes */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">
+                <span className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                   Curated Theme Palette
                 </span>
-                <span className="text-[11px] text-emerald-400">
+                <span className="text-[11px] font-medium text-[#0F766E] dark:text-[#34D399]">
                   {activeTheme.name}
                 </span>
               </div>
@@ -632,15 +1248,15 @@ export function ReelConfiguratorSidebar({
                       onClick={() => patchConfig({ themeId: pal.id })}
                       className={`flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${
                         selected
-                          ? 'border-emerald-400 bg-emerald-500/15'
-                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                          ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-emerald-400 dark:bg-emerald-500/15'
+                          : 'border-[#E5E3DC] bg-white hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#21211F] dark:hover:border-[#444440]'
                       }`}
                     >
                       <div>
-                        <p className="text-xs font-bold text-white">
+                        <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                           {pal.name}
                         </p>
-                        <p className="text-[11px] text-slate-400">
+                        <p className="text-[11px] text-[#6B6A65] dark:text-[#A1A09A]">
                           {pal.subtitle}
                         </p>
                       </div>
@@ -648,7 +1264,7 @@ export function ReelConfiguratorSidebar({
                         {pal.swatchColors.map((hex, i) => (
                           <span
                             key={`${pal.id}-sw-${i}`}
-                            className="h-5 w-5 rounded-md border border-white/20"
+                            className="h-5 w-5 rounded-md border border-black/10 dark:border-white/20"
                             style={{ backgroundColor: hex }}
                           />
                         ))}
@@ -660,9 +1276,9 @@ export function ReelConfiguratorSidebar({
             </section>
 
             {/* Font Pairing */}
-            <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/55 p-3.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                <TypeIcon className="h-3.5 w-3.5 text-amber-300" />
+            <section className="space-y-2 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                <TypeIcon className="h-3.5 w-3.5 text-[#8A6A00] dark:text-amber-300" />
                 <span>English + Arabic Font Pairing</span>
               </span>
               <div className="space-y-2">
@@ -680,20 +1296,20 @@ export function ReelConfiguratorSidebar({
                       }
                       className={`flex w-full cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
                         active
-                          ? 'border-amber-400/70 bg-amber-400/10'
-                          : 'border-slate-800 bg-slate-900/70 hover:border-slate-600'
+                          ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-amber-400/70 dark:bg-amber-400/10'
+                          : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
                       }`}
                     >
                       <div>
-                        <p className="text-xs font-semibold text-slate-100">
+                        <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                           {pair.label}
                         </p>
-                        <p className="text-[10px] text-slate-400">
+                        <p className="text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
                           {pair.sampleEn}
                         </p>
                       </div>
                       <span
-                        className="text-sm font-bold text-amber-300"
+                        className="text-sm font-bold text-[#8A6A00] dark:text-amber-300"
                         style={{ fontFamily: pair.arabicFont }}
                       >
                         {pair.sampleAr}
@@ -704,10 +1320,55 @@ export function ReelConfiguratorSidebar({
               </div>
             </section>
 
+            {/* Authenticity & RTL Script Lock */}
+            <section className="space-y-2.5 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                <span>Script &amp; Citation Guardrails</span>
+              </span>
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-2 dark:border-[#2F2F2C] dark:bg-[#141413]">
+                <div>
+                  <p className="text-xs font-medium text-[#18181B] dark:text-[#F4F3EE]">
+                    Uthmani Script &amp; RTL Isolate Lock
+                  </p>
+                  <p className="text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
+                    Prevents detached letters &amp; bidi reversal on export
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={uthmaniLock}
+                  onChange={(e) =>
+                    patchConfig({ uthmaniLock: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#0F766E] dark:accent-emerald-500"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-2 dark:border-[#2F2F2C] dark:bg-[#141413]">
+                <div>
+                  <p className="text-xs font-medium text-[#18181B] dark:text-[#F4F3EE]">
+                    Show Citation Badge on 9:16 Stage
+                  </p>
+                  <p className="text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
+                    Renders verified Surah/Hadith seal inside safe zone
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={showCitationBadge}
+                  onChange={(e) =>
+                    patchConfig({ showCitationBadge: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#0F766E] dark:accent-emerald-500"
+                />
+              </label>
+            </section>
+
             {/* Logo / Watermark Placement */}
-            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/55 p-3.5">
+            <section className="space-y-3 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <label className="flex cursor-pointer items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">
+                <span className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                   Show Brand Watermark
                 </span>
                 <input
@@ -716,7 +1377,7 @@ export function ReelConfiguratorSidebar({
                   onChange={(e) =>
                     patchConfig({ watermarkEnabled: e.target.checked })
                   }
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-[#0F766E] dark:accent-emerald-500"
                 />
               </label>
 
@@ -729,7 +1390,7 @@ export function ReelConfiguratorSidebar({
                       patchConfig({ watermarkText: e.target.value })
                     }
                     placeholder="@deen.and.tech"
-                    className="w-full rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 font-code text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
+                    className="w-full rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-1.5 font-code text-xs text-[#18181B] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
                   />
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
@@ -745,8 +1406,8 @@ export function ReelConfiguratorSidebar({
                         onClick={() => patchConfig({ watermarkPosition: pos.id })}
                         className={`cursor-pointer rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
                           watermarkPosition === pos.id
-                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                            ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-emerald-400 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            : 'border-[#E5E3DC] bg-[#FAF9F5] text-[#6B6A65] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#A1A09A]'
                         }`}
                       >
                         {pos.label}
@@ -762,10 +1423,10 @@ export function ReelConfiguratorSidebar({
         {configuratorTab === 'audio' && (
           <>
             {/* Layer A: Voiceover */}
-            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/55 p-3.5">
+            <section className="space-y-3 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                  <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <Volume2 className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
                   <span>Layer A · Voiceover (Multilingual v2)</span>
                 </span>
               </div>
@@ -778,7 +1439,7 @@ export function ReelConfiguratorSidebar({
                   })
                 }
                 aria-label="Select AI voiceover profile"
-                className="w-full rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-2 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
+                className="w-full rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-2 text-xs text-[#18181B] focus:border-[#0F766E] focus:outline-none dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
               >
                 {STUDIO_VOICE_OPTIONS.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -802,8 +1463,8 @@ export function ReelConfiguratorSidebar({
                     onClick={() => patchConfig({ voiceLanguage: lang.id })}
                     className={`cursor-pointer rounded-lg border py-1.5 text-[11px] font-semibold transition ${
                       voiceLanguage === lang.id
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                        ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-emerald-400 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] text-[#6B6A65] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#A1A09A]'
                     }`}
                   >
                     {lang.label}
@@ -814,8 +1475,8 @@ export function ReelConfiguratorSidebar({
               {/* Voice Speed Slider (0.8x - 1.2x) */}
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">Voice Speed</span>
-                  <span className="font-code font-semibold text-amber-300">
+                  <span className="text-[#6B6A65] dark:text-[#A1A09A]">Voice Speed</span>
+                  <span className="font-code font-semibold text-[#0F766E] tabular-nums dark:text-amber-300">
                     {voiceSpeed.toFixed(2)}x
                   </span>
                 </div>
@@ -828,13 +1489,35 @@ export function ReelConfiguratorSidebar({
                   onChange={(e) =>
                     patchConfig({ voiceSpeed: Number(e.target.value) })
                   }
-                  className="w-full accent-emerald-500"
+                  className="w-full accent-[#0F766E] dark:accent-emerald-500"
+                />
+              </div>
+
+              {/* Voice Pitch Slider (0.5x - 2.0x) */}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="text-[#6B6A65] dark:text-[#A1A09A]">Voice Pitch (Emotional Depth)</span>
+                  <span className="font-code font-semibold text-[#0F766E] tabular-nums dark:text-amber-300">
+                    {Math.max(0.5, Math.min(2.0, voicePitch)).toFixed(2)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.0}
+                  step={0.05}
+                  value={Math.max(0.5, Math.min(2.0, voicePitch))}
+                  aria-label="Voice Pitch"
+                  onChange={(e) =>
+                    patchConfig({ voicePitch: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#0F766E] dark:accent-emerald-500"
                 />
               </div>
 
               {/* Auto-Pacing & Smart Trimming */}
               <div className="space-y-1.5">
-                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2 text-[11px] text-slate-200">
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-2 text-[11px] text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]">
                   <span>Auto-Pace Speech (Fit {Math.max(2, durationSec - 2)}s budget)</span>
                   <input
                     type="checkbox"
@@ -842,10 +1525,10 @@ export function ReelConfiguratorSidebar({
                     onChange={(e) =>
                       patchConfig({ autoPaceVoice: e.target.checked })
                     }
-                    className="h-3.5 w-3.5 accent-emerald-500"
+                    className="h-3.5 w-3.5 accent-[#0F766E] dark:accent-emerald-500"
                   />
                 </label>
-                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2 text-[11px] text-slate-200">
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-2.5 py-2 text-[11px] text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]">
                   <span>Smart Trim Reel to Voice (+1s outro)</span>
                   <input
                     type="checkbox"
@@ -853,7 +1536,7 @@ export function ReelConfiguratorSidebar({
                     onChange={(e) =>
                       patchConfig({ smartTrimToVoice: e.target.checked })
                     }
-                    className="h-3.5 w-3.5 accent-emerald-500"
+                    className="h-3.5 w-3.5 accent-[#0F766E] dark:accent-emerald-500"
                   />
                 </label>
               </div>
@@ -862,7 +1545,7 @@ export function ReelConfiguratorSidebar({
                 type="button"
                 onClick={() => void handlePreviewVoiceover()}
                 disabled={isSynthPreviewing || voiceId === 'none'}
-                className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#0F766E]/35 bg-[#0F766E]/10 px-3 py-1.5 text-xs font-semibold text-[#0F766E] transition hover:bg-[#0F766E]/15 disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-300"
               >
                 {isSynthPreviewing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -876,25 +1559,25 @@ export function ReelConfiguratorSidebar({
             </section>
 
             {/* Layer B: Background Music / Ambience + Auto-Ducking */}
-            <section className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/55 p-3.5">
+            <section className="space-y-2.5 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                  <Music2 className="h-3.5 w-3.5 text-amber-300" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <Music2 className="h-3.5 w-3.5 text-[#8A6A00] dark:text-amber-300" />
                   <span>Layer B · Music Mood</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleToggleBgmPreview()}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:border-amber-400"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#E5E3DC] bg-[#FAF9F5] px-2 py-1 text-[10px] font-semibold text-[#18181B] hover:border-[#0F766E] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
                 >
                   {isBgmPlaying ? (
                     <>
-                      <Square className="h-2.5 w-2.5 text-rose-400" />
+                      <Square className="h-2.5 w-2.5 text-rose-500" />
                       <span>Stop</span>
                     </>
                   ) : (
                     <>
-                      <Play className="h-2.5 w-2.5 text-amber-300" />
+                      <Play className="h-2.5 w-2.5 text-[#0F766E] dark:text-amber-300" />
                       <span>Listen Bed</span>
                     </>
                   )}
@@ -911,38 +1594,38 @@ export function ReelConfiguratorSidebar({
                       onClick={() => patchConfig({ musicMood: m.id })}
                       className={`flex w-full cursor-pointer items-center justify-between rounded-lg border px-2.5 py-2 text-left transition ${
                         active
-                          ? 'border-emerald-400 bg-emerald-500/15'
-                          : 'border-slate-800 bg-slate-900/70 hover:border-slate-600'
+                          ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-emerald-400 dark:bg-emerald-500/15'
+                          : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
                       }`}
                     >
                       <div className="min-w-0 pr-2">
-                        <p className="text-xs font-semibold text-white">
+                        <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                           {m.label}
                         </p>
-                        <p className="truncate text-[10px] text-slate-400">
+                        <p className="truncate text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
                           {m.description}
                         </p>
                       </div>
-                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-code text-[9px] font-semibold text-amber-300">
+                      <span className="shrink-0 font-code text-[10px] font-medium text-[#8A6A00] dark:text-amber-300">
                         {m.badge}
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <p className="text-[10px] text-slate-400">
+              <p className="text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
                 Auto-Ducking lowers background music by 60% via FFmpeg sidechain compression whenever voice speaks.
               </p>
             </section>
 
             {/* Layer C: Sound Effects & Broadcast Loudness */}
-            <section className="rounded-xl border border-slate-800 bg-slate-950/55 p-3.5">
+            <section className="rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <label className="flex cursor-pointer items-center justify-between">
                 <div>
-                  <p className="text-xs font-semibold text-slate-200">
+                  <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                     Layer C · Synced Animation SFX (-15dB)
                   </p>
-                  <p className="text-[10px] text-slate-400">
+                  <p className="text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
                     Subtle transition whoosh + headline chime · 48kHz stereo · -14 LUFS
                   </p>
                 </div>
@@ -952,7 +1635,7 @@ export function ReelConfiguratorSidebar({
                   onChange={(e) =>
                     patchConfig({ sfxEnabled: e.target.checked })
                   }
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-[#0F766E] dark:accent-emerald-500"
                 />
               </label>
             </section>
@@ -961,46 +1644,83 @@ export function ReelConfiguratorSidebar({
 
         {configuratorTab === 'export' && (
           <>
-            <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/55 p-4">
+            <section className="space-y-4 rounded-xl border border-[#E5E3DC] bg-white p-4 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <div className="flex items-center gap-2">
-                <Sliders className="h-4 w-4 text-emerald-400" />
-                <span className="text-xs font-bold text-white">
+                <Sliders className="h-4 w-4 text-[#0F766E] dark:text-[#34D399]" />
+                <span className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                   Broadcast Output Settings
                 </span>
               </div>
 
-              {/* Resolution */}
+              {/* Broadcast Export Profile */}
               <div>
-                <p className="mb-1.5 text-[11px] font-medium text-slate-400">
-                  Resolution (9:16 Vertical)
+                <p className="mb-1.5 text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
+                  Broadcast Export Profile (9:16 Vertical)
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => patchConfig({ resolution: '1080p' })}
+                    onClick={() =>
+                      patchConfig({
+                        resolution: '1080p',
+                        exportFormat: exportFormat === 'gif' ? 'gif' : 'mp4',
+                      })
+                    }
                     className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
-                      resolution === '1080p'
-                        ? 'border-emerald-400 bg-emerald-500/15'
-                        : 'border-slate-800 bg-slate-900/80 hover:border-slate-600'
+                      resolution === '1080p' && exportFormat !== 'mov'
+                        ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-emerald-400 dark:bg-emerald-500/15'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
                     }`}
                   >
-                    <p className="text-xs font-bold text-white">1080p Reels</p>
-                    <p className="font-code text-[10px] text-slate-400">
-                      1080 × 1920
+                    <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">1080p Reels</p>
+                    <p className="font-code text-[10px] text-[#6B6A65] tabular-nums dark:text-[#A1A09A]">
+                      1080 × 1920 · H.264
                     </p>
                   </button>
                   <button
                     type="button"
-                    onClick={() => patchConfig({ resolution: '4k' })}
+                    onClick={() =>
+                      patchConfig({
+                        resolution: '4k',
+                        exportFormat: exportFormat === 'gif' ? 'gif' : 'mp4',
+                      })
+                    }
                     className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
-                      resolution === '4k'
-                        ? 'border-amber-400 bg-amber-400/15'
-                        : 'border-slate-800 bg-slate-900/80 hover:border-slate-600'
+                      resolution === '4k' && exportFormat !== 'mov'
+                        ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-amber-400 dark:bg-amber-400/15'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
                     }`}
                   >
-                    <p className="text-xs font-bold text-white">4K Shorts</p>
-                    <p className="font-code text-[10px] text-amber-300">
-                      2160 × 3840
+                    <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">4K Shorts</p>
+                    <p className="font-code text-[10px] text-[#8A6A00] tabular-nums dark:text-amber-300">
+                      2160 × 3840 · H.264
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchConfig({
+                        resolution: '4k',
+                        fps: 60,
+                        exportFormat: 'mov',
+                      })
+                    }
+                    className={`col-span-2 cursor-pointer rounded-xl border p-2.5 text-left transition ${
+                      exportFormat === 'mov'
+                        ? 'border-[#0F766E] bg-[#0F766E]/10 dark:border-emerald-400 dark:bg-emerald-500/15'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                        4K 60fps ProRes 422 HQ Master
+                      </p>
+                      <span className="font-code text-[10px] font-semibold text-[#0F766E] whitespace-nowrap dark:text-[#34D399]">
+                        10-bit 4:2:2 · .MOV
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-code text-[10px] text-[#6B6A65] tabular-nums dark:text-[#A1A09A]">
+                      2160 × 3840 · 60fps · prores_ks · PCM 48kHz
                     </p>
                   </button>
                 </div>
@@ -1008,22 +1728,36 @@ export function ReelConfiguratorSidebar({
 
               {/* Format */}
               <div>
-                <p className="mb-1.5 text-[11px] font-medium text-slate-400">
+                <p className="mb-1.5 text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
                   Container Format
                 </p>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => patchConfig({ exportFormat: 'mp4' })}
                     className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
                       exportFormat === 'mp4'
-                        ? 'border-emerald-400 bg-emerald-500/15'
-                        : 'border-slate-800 bg-slate-900/80 hover:border-slate-600'
+                        ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-emerald-400 dark:bg-emerald-500/15'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
                     }`}
                   >
-                    <p className="text-xs font-bold text-white">MP4 (Default)</p>
-                    <p className="font-code text-[10px] text-slate-400">
-                      H.264 CRF 18 · -14 LUFS
+                    <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">MP4</p>
+                    <p className="font-code text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
+                      H.264 CRF 18
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => patchConfig({ exportFormat: 'mov' })}
+                    className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
+                      exportFormat === 'mov'
+                        ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-emerald-400 dark:bg-emerald-500/15'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">MOV</p>
+                    <p className="font-code text-[10px] text-[#0F766E] dark:text-emerald-300">
+                      ProRes 422 HQ
                     </p>
                   </button>
                   <button
@@ -1031,13 +1765,13 @@ export function ReelConfiguratorSidebar({
                     onClick={() => patchConfig({ exportFormat: 'gif' })}
                     className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
                       exportFormat === 'gif'
-                        ? 'border-amber-400 bg-amber-400/15'
-                        : 'border-slate-800 bg-slate-900/80 hover:border-slate-600'
+                        ? 'border-[#0F766E] bg-[#0F766E]/8 dark:border-amber-400 dark:bg-amber-400/15'
+                        : 'border-[#E5E3DC] bg-[#FAF9F5] hover:border-[#C8C5BC] dark:border-[#2F2F2C] dark:bg-[#141413]'
                     }`}
                   >
-                    <p className="text-xs font-bold text-white">Animated GIF</p>
-                    <p className="font-code text-[10px] text-slate-400">
-                      Palette Dither Loop
+                    <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">GIF</p>
+                    <p className="font-code text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
+                      Palette Loop
                     </p>
                   </button>
                 </div>
@@ -1046,21 +1780,37 @@ export function ReelConfiguratorSidebar({
               {/* Duration & FPS */}
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">Reel Duration</span>
-                  <span className="font-code font-semibold text-emerald-300">
-                    {durationSec}s · {fps}fps
+                  <span className="text-[#6B6A65] dark:text-[#A1A09A]">Reel Duration (9:16)</span>
+                  <span className="font-code font-semibold text-[#0F766E] tabular-nums dark:text-emerald-300">
+                    {durationSec}s · {(durationSec * fps).toLocaleString()} frames
                   </span>
+                </div>
+                <div className="mb-2 grid grid-cols-4 gap-1.5">
+                  {([15, 30, 45, 60] as const).map((sec) => (
+                    <button
+                      key={`exp-dur-${sec}`}
+                      type="button"
+                      onClick={() => applyDurationPreset(sec)}
+                      className={`cursor-pointer rounded-lg border py-1 font-code text-[11px] font-semibold transition tabular-nums ${
+                        durationSec === sec
+                          ? 'border-[#0F766E] bg-[#0F766E] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#042F2E]'
+                          : 'border-[#E5E3DC] bg-[#FAF9F5] text-[#52524E] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#A1A09A]'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
                 </div>
                 <input
                   type="range"
                   min={5}
-                  max={30}
+                  max={60}
                   step={1}
                   value={durationSec}
                   onChange={(e) =>
                     patchConfig({ durationSec: Number(e.target.value) })
                   }
-                  className="w-full accent-emerald-500"
+                  className="w-full accent-[#0F766E] dark:accent-emerald-500"
                 />
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {([60, 30] as const).map((rate) => (
@@ -1070,8 +1820,8 @@ export function ReelConfiguratorSidebar({
                       onClick={() => patchConfig({ fps: rate })}
                       className={`cursor-pointer rounded-lg border py-1.5 font-code text-[11px] font-semibold transition ${
                         fps === rate
-                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                          : 'border-slate-800 bg-slate-900 text-slate-400'
+                          ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-emerald-400 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          : 'border-[#E5E3DC] bg-[#FAF9F5] text-[#6B6A65] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#A1A09A]'
                       }`}
                     >
                       {rate} FPS {rate === 60 ? '(Broadcast)' : '(Fast)'}
@@ -1080,8 +1830,55 @@ export function ReelConfiguratorSidebar({
                 </div>
               </div>
 
-              <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 font-code text-[10px] text-slate-300">
-                Engine: {ffmpegAvailable ? 'FFmpeg H.264 + 3-Layer Audio Mixer' : 'Browser MediaRecorder'}
+              <div className="rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-2 font-code text-[10px] text-[#6B6A65] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#A1A09A]">
+                {exportFormat === 'mov'
+                  ? ffmpegAvailable
+                    ? 'Engine: FFmpeg Apple ProRes 422 HQ (yuv422p10le) + PCM 48kHz (-14 LUFS)'
+                    : 'ProRes 422 HQ (.mov) requires server FFmpeg (currently offline).'
+                  : `Engine: ${ffmpegAvailable ? 'FFmpeg H.264 + 3-Layer Audio Mixer' : 'Browser MediaRecorder'}`}
+              </div>
+            </section>
+
+            {/* Silsilah Lineage (Isnad) & Shareable Attribution */}
+            <section className="space-y-2.5 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <GitBranch className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                  <span>Silsilah Chain (Isnad)</span>
+                </span>
+                <span className="font-code text-[10px] text-[#6B6A65] tabular-nums dark:text-[#A1A09A]">
+                  Depth #{lineage.remixDepth}
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[#52524E] dark:text-[#A1A09A]">
+                {lineage.attributionChain.join(' → ')}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopySilsilahLink()}
+                  className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-[11px] font-semibold text-[#18181B] transition hover:border-[#0F766E] whitespace-nowrap dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
+                >
+                  {copiedChainLink ? (
+                    <Check className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                  )}
+                  <span>{copiedChainLink ? 'Link Copied' : 'Copy Silsilah Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={publishingChain}
+                  onClick={() => void handlePublishPublicChain()}
+                  className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0F766E]/35 bg-[#0F766E]/10 px-3 py-1.5 text-[11px] font-semibold text-[#0F766E] transition hover:bg-[#0F766E]/15 disabled:opacity-50 whitespace-nowrap dark:border-[#34D399]/35 dark:text-[#34D399]"
+                >
+                  {publishingChain ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <GitBranch className="h-3 w-3" />
+                  )}
+                  <span>Publish Chain</span>
+                </button>
               </div>
             </section>
 
@@ -1091,7 +1888,7 @@ export function ReelConfiguratorSidebar({
                 <button
                   type="button"
                   onClick={onCancelRender}
-                  className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-rose-500/50 bg-rose-500/20 px-4 py-3 text-sm font-bold text-rose-200 transition hover:bg-rose-500/30"
+                  className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-4 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-200"
                 >
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>Rendering {renderProgress}% · Cancel</span>
@@ -1099,11 +1896,16 @@ export function ReelConfiguratorSidebar({
               ) : (
                 <button
                   type="button"
+                  disabled={exportFormat === 'mov' && !ffmpegAvailable}
                   onClick={onGenerateReel}
-                  className="flex min-h-[50px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 via-emerald-400 to-amber-400 px-5 py-3 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:brightness-105"
+                  className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#0D655E] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#10B981] dark:text-[#042F2E] dark:hover:bg-[#34D399]"
                 >
                   <Wand2 className="h-4 w-4" />
-                  <span>Generate Broadcast Reel</span>
+                  <span>
+                    {exportFormat === 'mov'
+                      ? 'Generate 4K ProRes MOV'
+                      : 'Generate Broadcast Reel'}
+                  </span>
                 </button>
               )}
 
@@ -1111,7 +1913,7 @@ export function ReelConfiguratorSidebar({
                 <a
                   href={renderedOutput.downloadUrl}
                   download={renderedOutput.filename}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/25"
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#0F766E]/35 bg-[#0F766E]/10 px-4 py-2.5 text-xs font-semibold text-[#0F766E] transition hover:bg-[#0F766E]/15 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-300"
                 >
                   <Download className="h-4 w-4" />
                   <span>Download Latest ({renderedOutput.filename})</span>
@@ -1123,34 +1925,34 @@ export function ReelConfiguratorSidebar({
       </div>
 
       {/* Collapsible My Reels History Drawer */}
-      <div className="border-t border-slate-800/80 bg-slate-950/75 px-4 py-2.5">
+      <div className="border-t border-[#E5E3DC] bg-[#EAE7DF]/45 px-4 py-2.5 dark:border-[#2F2F2C] dark:bg-[#141413]/75">
         <button
           type="button"
           onClick={() => setHistoryOpen((v) => !v)}
-          className="flex w-full cursor-pointer items-center justify-between text-xs font-semibold text-slate-300 hover:text-white"
+          className="flex w-full cursor-pointer items-center justify-between text-xs font-semibold text-[#52524E] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-[#F4F3EE]"
         >
           <span className="inline-flex items-center gap-2">
-            <History className="h-3.5 w-3.5 text-amber-300" />
+            <History className="h-3.5 w-3.5 text-[#0F766E] dark:text-amber-300" />
             <span>My Reels ({projectHistory.length})</span>
           </span>
           {historyOpen ? (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
+            <ChevronDown className="h-4 w-4 text-[#8D8B84]" />
           ) : (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
+            <ChevronUp className="h-4 w-4 text-[#8D8B84]" />
           )}
         </button>
 
         {historyOpen && (
           <div className="mt-2.5 max-h-44 space-y-1.5 overflow-y-auto pr-1">
             {projectHistory.length === 0 ? (
-              <p className="py-2 text-center text-[11px] text-slate-500">
+              <p className="py-2 text-center text-[11px] text-[#6B6A65] dark:text-[#8E8D87]">
                 Generated reels will appear here for one-click reload.
               </p>
             ) : (
               projectHistory.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-2"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E3DC] bg-white px-2.5 py-2 dark:border-[#2F2F2C] dark:bg-[#21211F]"
                 >
                   <button
                     type="button"
@@ -1164,10 +1966,10 @@ export function ReelConfiguratorSidebar({
                     }}
                     className="min-w-0 flex-1 cursor-pointer text-left"
                   >
-                    <p className="truncate text-[11px] font-semibold text-slate-100">
+                    <p className="truncate text-[11px] font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                       {item.headline || item.title}
                     </p>
-                    <p className="font-code text-[9px] text-slate-400">
+                    <p className="font-code text-[9px] text-[#6B6A65] tabular-nums dark:text-[#A1A09A]">
                       {item.resolution} · {item.format.toUpperCase()} · {item.durationSec}s
                     </p>
                   </button>
@@ -1175,7 +1977,7 @@ export function ReelConfiguratorSidebar({
                     type="button"
                     onClick={() => removeHistoryEntry(item.id)}
                     aria-label="Delete reel history item"
-                    className="cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                    className="cursor-pointer rounded p-1 text-[#8D8B84] hover:bg-[#F3F1EC] hover:text-rose-600 dark:hover:bg-[#2B2B28] dark:hover:text-rose-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

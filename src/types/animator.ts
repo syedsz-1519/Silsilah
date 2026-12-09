@@ -10,7 +10,11 @@ export type LayerType =
   | 'shape'
   | 'image';
 
-export type ArabicFontFamily = 'Amiri' | 'Scheherazade New' | 'Noto Naskh Arabic';
+export type ArabicFontFamily =
+  | 'Amiri Quran'
+  | 'Amiri'
+  | 'Scheherazade New'
+  | 'Noto Naskh Arabic';
 
 export type AnimationPreset =
   | 'slide-up'
@@ -144,12 +148,14 @@ export interface ProjectDocument {
   updatedAt: string;
 }
 
-export type ExportQualityId = 'standard' | 'hd' | 'ultra';
-export type ExportFormatId = 'mp4' | 'webm' | 'gif' | 'png-zip';
+export type ExportQualityId = 'standard' | 'hd' | 'ultra' | 'prores4k';
+export type ExportFormatId = 'mp4' | 'mov' | 'webm' | 'gif' | 'png-zip';
+export type CodecProfileId = 'h264' | 'prores_422_hq';
 
 export interface ExportConfig {
   quality: ExportQualityId;
   format: ExportFormatId;
+  codecProfile?: CodecProfileId;
   includeAudio: boolean;
   showWatermark: boolean;
 }
@@ -165,4 +171,15 @@ export interface ExportProgressState {
   downloadFilename?: string;
   fileSizeBytes?: number;
   mimeUsed?: string;
+}
+
+export interface CreatorExportPreset {
+  id: string;
+  name: string;
+  quality: ExportQualityId;
+  format: ExportFormatId;
+  crf: number;
+  includeAudio: boolean;
+  showWatermark: boolean;
+  createdAtMs: number;
 }

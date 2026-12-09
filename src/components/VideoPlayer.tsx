@@ -27,6 +27,7 @@ export function VideoPlayer({
 }: VideoPlayerProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [videoPlaybackFailed, setVideoPlaybackFailed] = useState(false);
 
   if (!videoUrl) return null;
 
@@ -35,6 +36,7 @@ export function VideoPlayer({
   const lowerName = resolvedFilename.toLowerCase();
   const isGif = lowerName.endsWith('.gif');
   const isZip = lowerName.endsWith('.zip');
+  const isMov = lowerName.endsWith('.mov');
 
   const handleDownload = async () => {
     setIsDownloading(true);
@@ -64,7 +66,24 @@ export function VideoPlayer({
   return (
     <div className="overflow-hidden rounded-xl border border-[#C5C5D5] bg-[#FBF8FF] text-[#1A1B22] shadow-lg dark:border-[#444653] dark:bg-[#121319] dark:text-[#E3E1EB]">
       {/* 9:16 Inline Preview */}
-      {!isZip ? (
+      {isZip ? (
+        <div className="flex flex-col items-center justify-center gap-1.5 border-b border-[#C5C5D5] bg-[#EEEDF6] px-4 py-5 dark:border-[#444653] dark:bg-[#1E1F26]">
+          <Film className="h-6 w-6 text-[#3953BD] dark:text-[#B9C3FF]" />
+          <span className="text-xs font-semibold">
+            Lossless PNG Sequence Archive Ready
+          </span>
+        </div>
+      ) : isMov || videoPlaybackFailed ? (
+        <div className="flex flex-col items-center justify-center gap-1.5 border-b border-[#C5C5D5] bg-[#EEEDF6] px-4 py-6 text-center dark:border-[#444653] dark:bg-[#1E1F26]">
+          <Film className="h-6 w-6 text-[#0F766E] dark:text-[#61DE8A]" />
+          <span className="text-xs font-bold">
+            Apple ProRes 422 HQ (.mov) Master Ready
+          </span>
+          <span className="font-code text-[10px] text-[#444653] tabular-nums dark:text-[#C5C5D5]">
+            2160×3840 · 60fps · 10-bit 4:2:2 · Import into NLE
+          </span>
+        </div>
+      ) : (
         <div
           className={`relative mx-auto aspect-[9/16] bg-black ${
             compact ? 'max-h-[240px]' : 'max-h-[340px]'
@@ -78,21 +97,16 @@ export function VideoPlayer({
             />
           ) : (
             <video
+              key={videoUrl}
               src={videoUrl}
               controls
               playsInline
+              onError={() => setVideoPlaybackFailed(true)}
               className="h-full w-full object-contain"
             >
               Your browser does not support video playback.
             </video>
           )}
-        </div>
-      ) : (
-        <div className="flex flex-col items-center justify-center gap-1.5 border-b border-[#C5C5D5] bg-[#EEEDF6] px-4 py-5 dark:border-[#444653] dark:bg-[#1E1F26]">
-          <Film className="h-6 w-6 text-[#3953BD] dark:text-[#B9C3FF]" />
-          <span className="text-xs font-semibold">
-            Lossless PNG Sequence Archive Ready
-          </span>
         </div>
       )}
 
@@ -136,7 +150,9 @@ export function VideoPlayer({
           ) : (
             <>
               <Download className="h-3.5 w-3.5" />
-              <span>Download {isGif ? 'GIF' : isZip ? 'ZIP' : 'MP4'}</span>
+              <span>
+                Download {isGif ? 'GIF' : isZip ? 'ZIP' : isMov ? 'MOV' : 'MP4'}
+              </span>
             </>
           )}
         </button>

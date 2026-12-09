@@ -1,10 +1,19 @@
-import { Loader2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { BookmarkPlus, Check, Loader2, Trash2, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { VideoPlayer } from './VideoPlayer';
 import { EXPORT_QUALITY_PRESETS } from '../data/themesAndAssets';
 import { getTotalDuration, renderProjectFrame } from '../engine/canvasRenderer';
 import { runProjectExport } from '../engine/videoExporter';
+import {
+  deleteCloudExportPreset,
+  listCloudExportPresets,
+  saveCloudExportPreset,
+} from '../lib/firestoreReels';
+import { getBackdropMotion, getModalPanelMotion } from '../lib/motionPresets';
 import type {
+  CreatorExportPreset,
   ExportConfig,
   ExportFormatId,
   ExportProgressState,
@@ -18,6 +27,65 @@ interface ExportStudioModalProps {
   project: ProjectDocument;
   imageCache: Map<string, HTMLImageElement>;
   ffmpegAvailable: boolean;
+  firebaseUser?: User | null;
+}
+
+const CREATOR_PRESETS_STORAGE_KEY = 'silsilah-creator-export-presets-v1';
+
+const CRF_QUICK_PRESETS: readonly {
+  crf: number;
+  label: string;
+}[] = [
+  { crf: 15, label: '15 Ultra' },
+  { crf: 18, label: '18 Master' },
+  { crf: 22, label: '22 Web' },
+];
+
+function loadLocalCreatorPresets(): CreatorExportPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CREATOR_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is CreatorExportPreset => {
+        if (!item || typeof item !== 'object') return false;
+        const p = item as Record<string, unknown>;
+        return typeof p.id === 'string' && typeof p.name === 'string';
+      })
+      .map((p) => ({
+        id: p.id,
+        name: p.name.slice(0, 80),
+        quality: p.quality ?? 'hd',
+        format: p.format ?? 'mp4',
+        crf: Math.max(15, Math.min(24, Math.round(Number(p.crf) || 18))),
+        includeAudio: Boolean(p.includeAudio),
+        showWatermark: Boolean(p.showWatermark),
+        createdAtMs: Number(p.createdAtMs) || Date.now(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCreatorPresets(presets: CreatorExportPreset[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      CREATOR_PRESETS_STORAGE_KEY,
+      JSON.stringify(presets.slice(0, 25)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function formatCountdownEta(seconds: number): string {
+  const clamped = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${String(secs).padStart(2, '0')} left`;
 }
 
 export function ExportStudioModal({
@@ -26,6 +94,7 @@ export function ExportStudioModal({
   project,
   imageCache,
   ffmpegAvailable,
+  firebaseUser = null,
 }: ExportStudioModalProps) {
   const [quality, setQuality] = useState<ExportQualityId>('hd');
   const [format, setFormat] = useState<ExportFormatId>('mp4');
@@ -34,6 +103,12 @@ export function ExportStudioModal({
   const [showWatermark, setShowWatermark] = useState<boolean>(
     project.watermark.enabled,
   );
+  const [presetNameInput, setPresetNameInput] = useState<string>('');
+  const [creatorPresets, setCreatorPresets] = useState<CreatorExportPreset[]>(
+    () => loadLocalCreatorPresets(),
+  );
+  const [presetNotice, setPresetNotice] = useState<string>('');
+  const [etaText, setEtaText] = useState<string>('Estimating…');
   const [progress, setProgress] = useState<ExportProgressState>({
     status: 'idle',
     currentFrame: 0,
@@ -43,23 +118,239 @@ export function ExportStudioModal({
   });
 
   const abortRef = useRef<AbortController | null>(null);
+  const timingRef = useRef<{
+    startedAtMs: number;
+    lastSampleAtMs: number;
+    lastSampleFrame: number;
+    emaMsPerFrame: number | null;
+    encodingStartedAtMs: number | null;
+    estimatedEncodingSec: number;
+  }>({
+    startedAtMs: 0,
+    lastSampleAtMs: 0,
+    lastSampleFrame: 0,
+    emaMsPerFrame: null,
+    encodingStartedAtMs: null,
+    estimatedEncodingSec: 3,
+  });
 
   useEffect(() => {
     setShowWatermark(project.watermark.enabled);
   }, [project.watermark.enabled]);
 
   useEffect(() => {
+    if (!isOpen || !firebaseUser?.uid) return undefined;
+    let active = true;
+    void listCloudExportPresets(firebaseUser.uid)
+      .then((cloudPresets) => {
+        if (!active || cloudPresets.length === 0) return;
+        setCreatorPresets((prev) => {
+          const merged = new Map<string, CreatorExportPreset>();
+          for (const item of cloudPresets) merged.set(item.id, item);
+          for (const item of prev) {
+            if (!merged.has(item.id)) merged.set(item.id, item);
+          }
+          const next = Array.from(merged.values())
+            .sort((a, b) => b.createdAtMs - a.createdAtMs)
+            .slice(0, 25);
+          saveLocalCreatorPresets(next);
+          return next;
+        });
+      })
+      .catch(() => undefined);
     return () => {
-      abortRef.current?.abort();
+      active = false;
     };
-  }, []);
+  }, [firebaseUser?.uid, isOpen]);
 
-  if (!isOpen) return null;
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const backdropMotion = getBackdropMotion(prefersReducedMotion);
+  const panelMotion = getModalPanelMotion(prefersReducedMotion);
 
   const totalDuration = Math.max(1, getTotalDuration(project));
   const preset = EXPORT_QUALITY_PRESETS[quality];
+  const isProRes = format === 'mov' || quality === 'prores4k';
   const isBusy =
     progress.status === 'rendering' || progress.status === 'encoding';
+
+  const computeEtaString = useCallback(
+    (state: ExportProgressState): string => {
+      if (state.status === 'done') return '0:00 · Complete';
+      if (state.status === 'cancelled' || state.status === 'error') {
+        return 'Stopped';
+      }
+      if (state.status === 'idle') return 'Estimating…';
+
+      const timing = timingRef.current;
+      const now = performance.now();
+
+      if (state.status === 'encoding') {
+        const encStart = timing.encodingStartedAtMs ?? now;
+        const encElapsed = (now - encStart) / 1000;
+        const remainingEnc = Math.max(1, timing.estimatedEncodingSec - encElapsed);
+        return formatCountdownEta(remainingEnc);
+      }
+
+      const elapsedSinceStartSec = (now - timing.startedAtMs) / 1000;
+      if (timing.emaMsPerFrame === null || state.currentFrame < 2) {
+        if (elapsedSinceStartSec < 1.2) return 'Estimating…';
+        const fallbackRate =
+          preset.width === 2160 ? 220 : format === 'gif' ? 55 : 48;
+        const remFrames = Math.max(0, state.totalFrames - state.currentFrame);
+        return formatCountdownEta(
+          (remFrames * fallbackRate) / 1000 + timing.estimatedEncodingSec,
+        );
+      }
+
+      const remainingFrames = Math.max(0, state.totalFrames - state.currentFrame);
+      const elapsedSinceSampleSec = Math.max(
+        0,
+        (now - timing.lastSampleAtMs) / 1000,
+      );
+      const renderRemainingSec =
+        (remainingFrames * timing.emaMsPerFrame) / 1000 +
+        timing.estimatedEncodingSec -
+        Math.min(4, elapsedSinceSampleSec);
+
+      return formatCountdownEta(Math.max(1, renderRemainingSec));
+    },
+    [format, preset.width],
+  );
+
+  // Update EMA throughput on frame progression & encoding transition
+  useEffect(() => {
+    const timing = timingRef.current;
+    const now = performance.now();
+
+    if (progress.status === 'rendering') {
+      const deltaFrames = progress.currentFrame - timing.lastSampleFrame;
+      if (deltaFrames > 0) {
+        const deltaMs = Math.max(1, now - timing.lastSampleAtMs);
+        const instantMsPerFrame = deltaMs / deltaFrames;
+        timing.emaMsPerFrame =
+          timing.emaMsPerFrame === null
+            ? instantMsPerFrame
+            : timing.emaMsPerFrame * 0.72 + instantMsPerFrame * 0.28;
+        timing.lastSampleFrame = progress.currentFrame;
+        timing.lastSampleAtMs = now;
+      }
+    } else if (
+      progress.status === 'encoding' &&
+      timing.encodingStartedAtMs === null
+    ) {
+      timing.encodingStartedAtMs = now;
+    }
+
+    setEtaText(computeEtaString(progress));
+  }, [computeEtaString, progress]);
+
+  // Smooth 1s countdown tick while rendering or encoding
+  useEffect(() => {
+    if (!isBusy) return undefined;
+    const timerId = window.setInterval(() => {
+      setEtaText(computeEtaString(progress));
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [computeEtaString, isBusy, progress]);
+
+  const handleRequestClose = useCallback(() => {
+    if (isBusy) abortRef.current?.abort();
+    onClose();
+  }, [isBusy, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleRequestClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleRequestClose, isOpen]);
+
+  const handleSelectQuality = (nextQuality: ExportQualityId) => {
+    setQuality(nextQuality);
+    if (nextQuality === 'prores4k') {
+      setFormat('mov');
+    } else if (format === 'mov') {
+      setFormat('mp4');
+    }
+  };
+
+  const handleSelectFormat = (nextFormat: ExportFormatId) => {
+    setFormat(nextFormat);
+    if (nextFormat === 'mov') {
+      setQuality('prores4k');
+    } else if (quality === 'prores4k') {
+      setQuality('hd');
+    }
+  };
+
+  const handleSelectCrfPreset = (nextCrf: number) => {
+    setCrf(nextCrf);
+    if (format === 'mov' || quality === 'prores4k') {
+      setFormat('mp4');
+      setQuality(nextCrf <= 15 ? 'ultra' : 'hd');
+    }
+  };
+
+  const handleSaveCreatorPreset = async () => {
+    const defaultLabel = isProRes
+      ? '4K ProRes 422 HQ'
+      : `${preset.width}×${preset.height} ${format.toUpperCase()} · CRF ${crf}`;
+    const trimmedName = presetNameInput.trim().slice(0, 80) || defaultLabel;
+    const newPreset: CreatorExportPreset = {
+      id: `preset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmedName,
+      quality,
+      format,
+      crf,
+      includeAudio,
+      showWatermark,
+      createdAtMs: Date.now(),
+    };
+
+    const next = [newPreset, ...creatorPresets].slice(0, 25);
+    setCreatorPresets(next);
+    saveLocalCreatorPresets(next);
+    setPresetNameInput('');
+
+    if (firebaseUser && firebaseUser.emailVerified) {
+      setPresetNotice('Saved locally · syncing to cloud...');
+      try {
+        await saveCloudExportPreset(firebaseUser, newPreset);
+        setPresetNotice(`Saved "${trimmedName}" to browser & Firestore`);
+      } catch {
+        setPresetNotice(`Saved "${trimmedName}" locally`);
+      }
+    } else {
+      setPresetNotice(`Saved "${trimmedName}" locally`);
+    }
+  };
+
+  const handleApplyCreatorPreset = (item: CreatorExportPreset) => {
+    const nextFormat = item.quality === 'prores4k' ? 'mov' : item.format;
+    const nextQuality = nextFormat === 'mov' ? 'prores4k' : item.quality;
+    setQuality(nextQuality);
+    setFormat(nextFormat);
+    setCrf(item.crf);
+    setIncludeAudio(item.includeAudio);
+    setShowWatermark(item.showWatermark);
+    setPresetNotice(`Applied "${item.name}"`);
+  };
+
+  const handleDeleteCreatorPreset = async (item: CreatorExportPreset) => {
+    const next = creatorPresets.filter((p) => p.id !== item.id);
+    setCreatorPresets(next);
+    saveLocalCreatorPresets(next);
+    setPresetNotice(`Removed "${item.name}"`);
+    if (firebaseUser?.uid) {
+      await deleteCloudExportPreset(firebaseUser.uid, item.id).catch(
+        () => undefined,
+      );
+    }
+  };
 
   const runServerFFmpegExport = async (
     config: ExportConfig,
@@ -67,13 +358,16 @@ export function ExportStudioModal({
   ) => {
     const fps = preset.fps;
     const totalFrames = Math.max(1, Math.round(totalDuration * fps));
+    const exportIsMov = config.format === 'mov';
 
     setProgress({
       status: 'rendering',
       currentFrame: 0,
       totalFrames,
       percent: 2,
-      message: 'Allocating server FFmpeg render job...',
+      message: exportIsMov
+        ? 'Allocating 4K 60fps ProRes 422 HQ FFmpeg render job...'
+        : 'Allocating server FFmpeg render job...',
     });
 
     const startRes = await fetch('/api/render/start', {
@@ -82,6 +376,9 @@ export function ExportStudioModal({
       body: JSON.stringify({
         width: preset.width,
         height: preset.height,
+        resolution: preset.width === 2160 ? '4k' : '1080p',
+        format: exportIsMov ? 'mov' : 'mp4',
+        codecProfile: exportIsMov ? 'prores_422_hq' : 'h264',
         fps,
         crf,
         bitrateMbps: preset.bitrateMbps,
@@ -94,7 +391,11 @@ export function ExportStudioModal({
     });
 
     if (!startRes.ok) {
-      throw new Error('Server render job rejected; switching to browser export.');
+      throw new Error(
+        exportIsMov
+          ? 'Server ProRes render job initialization failed.'
+          : 'Server render job rejected; switching to browser export.',
+      );
     }
 
     const { jobId } = (await startRes.json()) as { jobId: string };
@@ -114,7 +415,7 @@ export function ExportStudioModal({
       },
     };
 
-    const batchSize = 10;
+    const batchSize = preset.width === 2160 ? 6 : 10;
     let batch: { frameIndex: number; dataUrl: string }[] = [];
 
     for (let f = 0; f < totalFrames; f += 1) {
@@ -194,7 +495,9 @@ export function ExportStudioModal({
       currentFrame: totalFrames,
       totalFrames,
       percent: 90,
-      message: `Encoding H.264 CRF ${crf} @ ${fps}fps (bt709) via FFmpeg...`,
+      message: exportIsMov
+        ? `Encoding Apple ProRes 422 HQ (10-bit 4:2:2 @ ${fps}fps, bt709) .mov via FFmpeg...`
+        : `Encoding H.264 CRF ${crf} @ ${fps}fps (bt709) via FFmpeg...`,
     });
 
     const finRes = await fetch('/api/render/finalize', {
@@ -219,16 +522,19 @@ export function ExportStudioModal({
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '') || 'silsilah-reel';
+    const ext = exportIsMov ? 'mov' : 'mp4';
 
     setProgress({
       status: 'done',
       currentFrame: totalFrames,
       totalFrames,
       percent: 100,
-      message: 'Broadcast MP4 ready for Instagram Reels.',
+      message: exportIsMov
+        ? '4K 60fps ProRes 422 HQ (.mov) broadcast master ready.'
+        : 'Broadcast MP4 ready for Instagram Reels.',
       previewUrl: finData.previewUrl || finData.downloadUrl,
       downloadUrl: finData.downloadUrl,
-      downloadFilename: `${safeName}-${preset.width}x${preset.height}-${fps}fps.mp4`,
+      downloadFilename: `${safeName}-${preset.width}x${preset.height}-${fps}fps.${ext}`,
       fileSizeBytes: finData.fileSizeBytes,
       mimeUsed: finData.codec,
     });
@@ -239,14 +545,49 @@ export function ExportStudioModal({
     const controller = new AbortController();
     abortRef.current = controller;
 
+    const now = performance.now();
+    timingRef.current = {
+      startedAtMs: now,
+      lastSampleAtMs: now,
+      lastSampleFrame: 0,
+      emaMsPerFrame: null,
+      encodingStartedAtMs: null,
+      estimatedEncodingSec:
+        format === 'mov'
+          ? Math.max(4, totalDuration * 0.65)
+          : preset.width === 2160
+            ? Math.max(3, totalDuration * 0.45)
+            : format === 'mp4'
+              ? Math.max(2, totalDuration * 0.25)
+              : 1.5,
+    };
+    setEtaText('Estimating…');
+
     const config: ExportConfig = {
       quality,
       format,
+      codecProfile: isProRes ? 'prores_422_hq' : 'h264',
       includeAudio,
       showWatermark,
     };
 
     try {
+      if (format === 'mov') {
+        if (!ffmpegAvailable) {
+          setProgress({
+            status: 'error',
+            currentFrame: 0,
+            totalFrames: 0,
+            percent: 0,
+            message:
+              '4K 60fps ProRes 422 HQ (.mov) requires server FFmpeg. Switch to PNG Sequence or MP4.',
+          });
+          return;
+        }
+        await runServerFFmpegExport(config, controller.signal);
+        return;
+      }
+
       if (format === 'mp4' && ffmpegAvailable) {
         try {
           await runServerFFmpegExport(config, controller.signal);
@@ -279,58 +620,111 @@ export function ExportStudioModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Export Studio"
-    >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#C5C5D5] bg-[#FBF8FF] text-[#1A1B22] shadow-2xl dark:border-[#444653] dark:bg-[#1A1B22] dark:text-[#E3E1EB]">
-        <div className="flex items-center justify-between border-b border-[#C5C5D5] bg-[#F4F2FC] px-5 py-4 dark:border-[#444653] dark:bg-[#121319]">
-          <div>
-            <h2 className="font-headline text-lg font-extrabold">
-              Export 9:16 Video Studio
-            </h2>
-            <p className="mt-0.5 text-xs text-[#444653] dark:text-[#C5C5D5]">
-              {ffmpegAvailable
-                ? 'Server FFmpeg (H.264 CRF 18 · bt709) ready · Automatic browser fallback enabled'
-                : 'In-browser Canvas renderer active (WebM / GIF / PNG Sequence)'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (isBusy) abortRef.current?.abort();
-              onClose();
-            }}
-            aria-label="Close export modal"
-            className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-[#C5C5D5] bg-[#FBF8FF] text-[#444653] hover:bg-[#EEEDF6] dark:border-[#444653] dark:bg-[#1E1F26] dark:text-[#C5C5D5]"
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="export-studio-backdrop"
+          initial={backdropMotion.initial}
+          animate={backdropMotion.animate}
+          exit={backdropMotion.exit}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isBusy) {
+              handleRequestClose();
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Export Studio"
+        >
+          <motion.div
+            key="export-studio-panel"
+            initial={panelMotion.initial}
+            animate={panelMotion.animate}
+            exit={panelMotion.exit}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#C5C5D5] bg-[#FBF8FF] text-[#1A1B22] shadow-2xl dark:border-[#444653] dark:bg-[#1A1B22] dark:text-[#E3E1EB]"
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C5C5D5] bg-[#F4F2FC] px-5 py-4 dark:border-[#444653] dark:bg-[#121319]">
+              <div className="min-w-0">
+                <h2 className="font-headline text-lg font-extrabold">
+                  Export 9:16 Video Studio
+                </h2>
+                <p className="mt-0.5 text-xs text-[#444653] dark:text-[#C5C5D5] tabular-nums">
+                  {ffmpegAvailable
+                    ? isProRes
+                      ? 'Server FFmpeg · 4K 60fps Apple ProRes 422 HQ (bt709) ready'
+                      : `Server FFmpeg · H.264 CRF ${crf} (bt709) ready`
+                    : 'In-browser Canvas renderer active (WebM / GIF / PNG Sequence)'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <div
+                  role="group"
+                  aria-label="Quick CRF quality presets"
+                  className="flex items-center gap-1 rounded-lg border border-[#C5C5D5] bg-[#EEEDF6] p-1 dark:border-[#444653] dark:bg-[#1E1F26]"
+                >
+                  {CRF_QUICK_PRESETS.map((item) => {
+                    const isActive = !isProRes && crf === item.crf;
+                    return (
+                      <button
+                        key={item.crf}
+                        type="button"
+                        disabled={isBusy}
+                        aria-pressed={isActive}
+                        onClick={() => handleSelectCrfPreset(item.crf)}
+                        className={`min-h-[30px] cursor-pointer rounded-md px-2.5 py-1 font-code text-[11px] font-semibold tabular-nums transition whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-50 ${
+                          isActive
+                            ? 'bg-[#3953BD] text-white shadow-sm dark:bg-[#B9C3FF] dark:text-[#002388]'
+                            : 'text-[#444653] hover:text-[#1A1B22] dark:text-[#C5C5D5] dark:hover:text-[#E3E1EB]'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRequestClose}
+                  aria-label="Close export modal"
+                  className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-[#C5C5D5] bg-[#FBF8FF] text-[#444653] hover:bg-[#EEEDF6] dark:border-[#444653] dark:bg-[#1E1F26] dark:text-[#C5C5D5]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
 
         <div className="space-y-4 overflow-y-auto p-5">
           {/* Quality Tier */}
           <div>
             <p className="mb-2 text-xs font-semibold text-[#444653] dark:text-[#C5C5D5]">
-              Resolution &amp; Bitrate
+              Broadcast Export Profile &amp; Resolution
             </p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(Object.values(EXPORT_QUALITY_PRESETS)).map((q) => (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {Object.values(EXPORT_QUALITY_PRESETS).map((q) => (
                 <button
                   key={q.id}
                   type="button"
                   disabled={isBusy}
-                  onClick={() => setQuality(q.id)}
+                  onClick={() => handleSelectQuality(q.id)}
                   className={`cursor-pointer rounded-xl border p-3 text-left transition ${
                     quality === q.id
-                      ? 'border-[#3953BD] bg-[#E9E7F1] dark:border-[#B9C3FF] dark:bg-[#292931]'
+                      ? q.id === 'prores4k'
+                        ? 'border-[#006D37] bg-[#006D37]/10 dark:border-[#61DE8A] dark:bg-[#61DE8A]/10'
+                        : 'border-[#3953BD] bg-[#E9E7F1] dark:border-[#B9C3FF] dark:bg-[#292931]'
                       : 'border-[#C5C5D5] bg-[#F4F2FC] hover:border-[#3953BD] dark:border-[#444653] dark:bg-[#121319] dark:hover:border-[#B9C3FF]'
                   }`}
                 >
-                  <div className="text-xs font-bold">{q.label}</div>
-                  <div className="mt-1 text-[11px] text-[#444653] dark:text-[#C5C5D5]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold whitespace-nowrap">{q.label}</span>
+                    {q.id === 'prores4k' && (
+                      <span className="font-code text-[10px] font-semibold text-[#006D37] whitespace-nowrap dark:text-[#61DE8A]">
+                        NLE Master
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 font-code text-[11px] text-[#444653] tabular-nums dark:text-[#C5C5D5]">
                     {q.note}
                   </div>
                 </button>
@@ -341,12 +735,13 @@ export function ExportStudioModal({
           {/* Export Format */}
           <div>
             <p className="mb-2 text-xs font-semibold text-[#444653] dark:text-[#C5C5D5]">
-              Output Format
+              Output Container Format
             </p>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {(
                 [
                   { id: 'mp4', label: 'MP4 (H.264)', sub: 'Instagram Reels' },
+                  { id: 'mov', label: 'MOV (ProRes)', sub: '4K 60fps Master' },
                   { id: 'webm', label: 'WebM', sub: 'Web Preview' },
                   { id: 'gif', label: 'Animated GIF', sub: 'Quick Share' },
                   { id: 'png-zip', label: 'PNG Sequence', sub: 'Lossless ZIP' },
@@ -356,14 +751,14 @@ export function ExportStudioModal({
                   key={fmt.id}
                   type="button"
                   disabled={isBusy}
-                  onClick={() => setFormat(fmt.id)}
+                  onClick={() => handleSelectFormat(fmt.id)}
                   className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
                     format === fmt.id
                       ? 'border-[#006D37] bg-[#006D37]/10 dark:border-[#61DE8A] dark:bg-[#61DE8A]/10'
                       : 'border-[#C5C5D5] bg-[#F4F2FC] hover:border-[#3953BD] dark:border-[#444653] dark:bg-[#121319] dark:hover:border-[#B9C3FF]'
                   }`}
                 >
-                  <div className="text-xs font-bold">{fmt.label}</div>
+                  <div className="text-xs font-bold whitespace-nowrap">{fmt.label}</div>
                   <div className="text-[10px] text-[#444653] dark:text-[#C5C5D5]">
                     {fmt.sub}
                   </div>
@@ -372,26 +767,50 @@ export function ExportStudioModal({
             </div>
           </div>
 
-          {/* CRF & Options */}
+          {/* Codec Profile / CRF & Options */}
           <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-3.5 sm:grid-cols-2 dark:border-[#444653] dark:bg-[#121319]">
-            <div>
-              <div className="mb-1 flex justify-between text-xs text-[#444653] dark:text-[#C5C5D5]">
-                <span>H.264 Quality (CRF)</span>
-                <span className="font-code tabular-nums text-[#735C00] dark:text-[#E5C457]">
-                  CRF {crf} {crf <= 18 ? '(Near-Lossless)' : ''}
-                </span>
+            {isProRes ? (
+              <div className="flex flex-col justify-center">
+                <div className="text-xs font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
+                  Apple ProRes 422 HQ Profile
+                </div>
+                <div className="mt-1 font-code text-[11px] text-[#006D37] tabular-nums dark:text-[#61DE8A]">
+                  prores_ks · Profile 3 (HQ) · yuv422p10le · PCM 48kHz
+                </div>
+                {!ffmpegAvailable && (
+                  <div className="mt-1.5 text-[11px] text-[#BA1A1A] dark:text-[#FFB4AB]">
+                    Server FFmpeg is offline. Switch to PNG Sequence or MP4.
+                  </div>
+                )}
               </div>
-              <input
-                type="range"
-                min={16}
-                max={24}
-                step={1}
-                disabled={isBusy}
-                value={crf}
-                onChange={(e) => setCrf(Number(e.target.value))}
-                className="w-full accent-[#3953BD] dark:accent-[#B9C3FF]"
-              />
-            </div>
+            ) : (
+              <div>
+                <div className="mb-1 flex justify-between text-xs text-[#444653] dark:text-[#C5C5D5]">
+                  <span>H.264 Quality (CRF)</span>
+                  <span className="font-code tabular-nums text-[#735C00] dark:text-[#E5C457]">
+                    CRF {crf}{' '}
+                    {crf <= 15
+                      ? '(Ultra)'
+                      : crf <= 18
+                        ? '(Master)'
+                        : crf >= 22
+                          ? '(Web)'
+                          : ''}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={24}
+                  step={1}
+                  disabled={isBusy}
+                  value={crf}
+                  onChange={(e) => setCrf(Number(e.target.value))}
+                  aria-label="H.264 Quality CRF"
+                  className="w-full accent-[#3953BD] dark:accent-[#B9C3FF]"
+                />
+              </div>
+            )}
 
             <div className="flex flex-col justify-center gap-2">
               <label className="flex cursor-pointer items-center justify-between text-xs">
@@ -417,6 +836,107 @@ export function ExportStudioModal({
             </div>
           </div>
 
+          {/* Saved Reusable Creator Presets */}
+          <div className="space-y-2.5 rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-3.5 dark:border-[#444653] dark:bg-[#121319]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
+                Saved Creator Presets
+              </span>
+              <span className="text-[11px] text-[#444653] dark:text-[#C5C5D5]">
+                {presetNotice
+                  ? presetNotice
+                  : firebaseUser?.emailVerified
+                    ? 'Browser storage · Cloud sync active'
+                    : 'Saved in browser storage'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <input
+                type="text"
+                maxLength={80}
+                disabled={isBusy}
+                value={presetNameInput}
+                onChange={(e) => setPresetNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isBusy) {
+                    e.preventDefault();
+                    void handleSaveCreatorPreset();
+                  }
+                }}
+                placeholder="Preset name (e.g. IG Master CRF 18)"
+                aria-label="Creator export preset name"
+                className="min-h-[36px] flex-1 rounded-lg border border-[#C5C5D5] bg-[#FBF8FF] px-3 text-xs text-[#1A1B22] placeholder:text-[#444653]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3953BD] dark:border-[#444653] dark:bg-[#1E1F26] dark:text-[#E3E1EB] dark:placeholder:text-[#C5C5D5]/60 dark:focus-visible:ring-[#B9C3FF]"
+              />
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleSaveCreatorPreset()}
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#3953BD] bg-[#3953BD]/10 px-3 py-1.5 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/20 whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#B9C3FF] dark:bg-[#B9C3FF]/10 dark:text-[#B9C3FF] dark:hover:bg-[#B9C3FF]/20"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+                <span>Save Creator Preset</span>
+              </button>
+            </div>
+
+            {creatorPresets.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {creatorPresets.map((item) => {
+                  const pInfo = EXPORT_QUALITY_PRESETS[item.quality];
+                  const isApplied =
+                    quality === item.quality &&
+                    format === item.format &&
+                    crf === item.crf &&
+                    includeAudio === item.includeAudio &&
+                    showWatermark === item.showWatermark;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${
+                        isApplied
+                          ? 'border-[#3953BD] bg-[#E9E7F1] dark:border-[#B9C3FF] dark:bg-[#292931]'
+                          : 'border-[#C5C5D5] bg-[#FBF8FF] dark:border-[#444653] dark:bg-[#1E1F26]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleApplyCreatorPreset(item)}
+                        className="min-w-0 flex-1 cursor-pointer text-left disabled:cursor-not-allowed"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-[#1A1B22] dark:text-[#E3E1EB]">
+                            {item.name}
+                          </span>
+                          {isApplied && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[#006D37] dark:text-[#61DE8A]" />
+                          )}
+                        </div>
+                        <div className="mt-0.5 truncate font-code text-[10px] tabular-nums text-[#444653] dark:text-[#C5C5D5]">
+                          {pInfo.width}×{pInfo.height} · {item.format.toUpperCase()}
+                          {item.format !== 'mov' ? ` · CRF ${item.crf}` : ' · ProRes'}
+                          {item.includeAudio ? ' · Audio' : ' · Muted'}
+                          {item.showWatermark ? ' · Watermark' : ''}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDeleteCreatorPreset(item)}
+                        aria-label={`Delete preset ${item.name}`}
+                        title="Delete preset"
+                        className="flex min-h-[28px] min-w-[28px] shrink-0 cursor-pointer items-center justify-center rounded border border-transparent text-[#444653] transition hover:border-[#BA1A1A]/30 hover:bg-[#BA1A1A]/10 hover:text-[#BA1A1A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-[#C5C5D5] dark:hover:text-[#FFB4AB]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {/* Render Progress & 9:16 VideoPlayer Output */}
           {progress.status !== 'idle' && (
             <div className="space-y-3 rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-4 dark:border-[#444653] dark:bg-[#121319]">
@@ -426,11 +946,30 @@ export function ExportStudioModal({
                   {progress.percent}%
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#C5C5D5] dark:bg-[#444653]">
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress.percent}
+                aria-label="Export progress and estimated countdown"
+                className="relative h-7 w-full overflow-hidden rounded-lg border border-[#C5C5D5] bg-[#EEEDF6] dark:border-[#444653] dark:bg-[#1E1F26]"
+              >
                 <div
-                  className="h-full rounded-full bg-[#006D37] transition-[width] duration-150 dark:bg-[#61DE8A]"
+                  className="h-full bg-[#006D37] transition-[width] duration-150 dark:bg-[#61DE8A]"
                   style={{ width: `${progress.percent}%` }}
                 />
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-2 font-code text-[11px] font-semibold tabular-nums">
+                  <span className="rounded bg-[#FBF8FF]/92 px-1.5 py-0.5 text-[#1A1B22] shadow-xs dark:bg-[#121319]/92 dark:text-[#E3E1EB]">
+                    {progress.totalFrames > 0
+                      ? `${progress.currentFrame}/${progress.totalFrames} frames`
+                      : progress.status === 'encoding'
+                        ? 'Encoding'
+                        : 'Processing'}
+                  </span>
+                  <span className="rounded bg-[#FBF8FF]/92 px-1.5 py-0.5 text-[#1A1B22] shadow-xs dark:bg-[#121319]/92 dark:text-[#E3E1EB]">
+                    {etaText}
+                  </span>
+                </div>
               </div>
 
               {progress.status === 'done' && progress.downloadUrl && (
@@ -450,6 +989,7 @@ export function ExportStudioModal({
         <div className="flex items-center justify-between border-t border-[#C5C5D5] bg-[#F4F2FC] px-5 py-3.5 dark:border-[#444653] dark:bg-[#121319]">
           <span className="font-code text-xs tabular-nums text-[#444653] dark:text-[#C5C5D5]">
             Duration: {totalDuration.toFixed(1)}s · {preset.width}×{preset.height} @ {preset.fps}fps
+            {isProRes ? ' · ProRes 422 HQ' : ''}
           </span>
 
           <div className="flex items-center gap-2">
@@ -464,16 +1004,21 @@ export function ExportStudioModal({
             ) : (
               <button
                 type="button"
+                disabled={isProRes && !ffmpegAvailable}
                 onClick={handleStartExport}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#006D37] px-5 py-2 text-xs font-bold text-white transition hover:opacity-90 active:scale-95 dark:bg-[#61DE8A] dark:text-[#00391A]"
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#006D37] px-5 py-2 text-xs font-bold text-white transition hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#61DE8A] dark:text-[#00391A]"
               >
                 {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>Start Render</span>
+                <span className="whitespace-nowrap">
+                  {isProRes ? 'Start ProRes MOV Render' : 'Start Render'}
+                </span>
               </button>
             )}
           </div>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

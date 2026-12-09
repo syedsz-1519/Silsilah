@@ -83,6 +83,14 @@ export interface FontPairingOption {
 
 export const STUDIO_FONT_PAIRINGS: FontPairingOption[] = [
   {
+    id: 'jakarta-amiri-quran',
+    label: 'Plus Jakarta + Amiri Quran (Uthmani)',
+    uiFont: 'Plus Jakarta Sans',
+    arabicFont: 'Amiri Quran',
+    sampleEn: 'Uthmani Mushaf Script',
+    sampleAr: 'وَقُل رَّبِّ زِدْنِي عِلْمًا',
+  },
+  {
     id: 'inter-amiri',
     label: 'Inter + Amiri (Classical)',
     uiFont: 'Inter',

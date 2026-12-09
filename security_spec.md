@@ -2,7 +2,7 @@
 
 ## 1. Data Invariants
 - Every user profile (`/users/{userId}`) and private PII record (`/users/{userId}/private/info`) is strictly owned by `request.auth.uid == userId` and requires `email_verified == true` for writes.
-- Every saved reel (`/users/{userId}/reels/{reelId}`), brand theme (`/users/{userId}/brandThemes/{brandId}`), chat thread (`/users/{userId}/chatThreads/{threadId}`), research report (`/users/{userId}/researchReports/{reportId}`), and media generation record (`/users/{userId}/mediaGenerations/{genId}`) MUST carry `ownerId == request.auth.uid` and matching `id`, with `isValidId` enforcement.
+- Every saved reel (`/users/{userId}/reels/{reelId}`), brand theme (`/users/{userId}/brandThemes/{brandId}`), export preset (`/users/{userId}/exportPresets/{presetId}`), chat thread (`/users/{userId}/chatThreads/{threadId}`), research report (`/users/{userId}/researchReports/{reportId}`), and media generation record (`/users/{userId}/mediaGenerations/{genId}`) MUST carry `ownerId == request.auth.uid` and matching `id`, with `isValidId` enforcement and strict key/range validation.
 - Every chat message (`/users/{userId}/chatThreads/{threadId}/messages/{messageId}`) MUST verify parent thread existence and ownership via `get(...)` ("Master Gate") and match `threadId == threadId` and `ownerId == request.auth.uid`.
 - Research reports enforce terminal state locking: once `status` reaches `'completed'` or `'failed'`, no subsequent update can alter the finalized report.
 - All `createdAt` and `updatedAt` timestamps MUST equal `request.time`, and `createdAt`, `uid`, `id`, and `ownerId` are immutable after creation.

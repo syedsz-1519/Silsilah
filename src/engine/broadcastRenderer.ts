@@ -14,6 +14,7 @@ import {
   drawCaptionOverlayOnCanvas,
   getActiveCaptionAtTime,
   type CaptionCue,
+  type KaraokeStyleId,
 } from './autoCaptions';
 import {
   renderAyahAlgorithmFrame,
@@ -22,6 +23,11 @@ import {
   renderMasjidFutureFrame,
   renderPromptToReelFrame,
 } from './fusionCanvasRenderers';
+import {
+  drawWaveformOverlayOnCanvas,
+  type AudioEnvelopeData,
+  type WaveformVisualizerConfig,
+} from './audioWaveform';
 
 export type WatermarkPosition = 'top-right' | 'bottom-right' | 'bottom-center';
 
@@ -47,13 +53,17 @@ export interface BroadcastRenderOptions {
   fps: 30 | 60;
   crf: number;
   resolution?: '1080p' | '4k';
-  format?: 'mp4' | 'gif';
+  format?: 'mp4' | 'mov' | 'gif';
+  codecProfile?: 'h264' | 'prores_422_hq';
   watermarkText?: string;
   watermarkEnabled?: boolean;
   watermarkPosition?: WatermarkPosition;
   captions?: CaptionCue[];
+  captionStyle?: KaraokeStyleId;
   avatarImage?: HTMLImageElement | null;
   audioMix?: BroadcastAudioMixConfig;
+  waveform?: WaveformVisualizerConfig;
+  audioEnvelope?: AudioEnvelopeData | null;
 }
 
 export interface PipelineStepState {
@@ -127,6 +137,11 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function wrapRtlText(text: string, lockRtl: boolean): string {
+  if (!lockRtl || !text) return text;
+  return `\u2067${text}\u2069`;
+}
+
 function renderPostOverlayLayers(
   ctx: CanvasRenderingContext2D,
   opts: BroadcastRenderOptions,
@@ -136,15 +151,79 @@ function renderPostOverlayLayers(
 ) {
   const sf = width / 1080;
 
+  // Multi-Scene 60s Chapter Progress Header (inside safe zone below top 12% IG chrome)
+  const chapters = opts.data.chapters;
+  if (chapters && chapters.length > 1) {
+    const totalChapSec = Math.max(
+      1,
+      chapters.reduce((s, c) => s + Math.max(1, c.durationSec), 0),
+    );
+    let acc = 0;
+    let activeChapter = chapters[0];
+    for (const ch of chapters) {
+      const end = acc + Math.max(1, ch.durationSec);
+      if (timeSec <= end || ch === chapters[chapters.length - 1]) {
+        activeChapter = ch;
+        break;
+      }
+      acc = end;
+    }
+
+    const barX = width * 0.12;
+    const barW = width * 0.76;
+    const barY = height * 0.122;
+    const gap = 8 * sf;
+    const segH = 6 * sf;
+    let cursorX = barX;
+    let elapsedAcc = 0;
+
+    ctx.save();
+    for (let i = 0; i < chapters.length; i += 1) {
+      const dur = Math.max(1, chapters[i].durationSec);
+      const frac = dur / totalChapSec;
+      const segW = Math.max(12 * sf, (barW - gap * (chapters.length - 1)) * frac);
+      const segProgress = Math.max(0, Math.min(1, (timeSec - elapsedAcc) / dur));
+
+      drawRoundedRect(ctx, cursorX, barY, segW, segH, segH / 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.fill();
+
+      if (segProgress > 0) {
+        drawRoundedRect(ctx, cursorX, barY, segW * segProgress, segH, segH / 2);
+        ctx.fillStyle = opts.theme.accentPrimary || '#fbbf24';
+        ctx.fill();
+      }
+      cursorX += segW + gap;
+      elapsedAcc += dur;
+    }
+
+    ctx.font = `600 ${Math.round(20 * sf)}px "JetBrains Mono", monospace`;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 6 * sf;
+    ctx.fillText(activeChapter.title, barX, barY + 14 * sf);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = opts.theme.accentPrimary || '#fbbf24';
+    ctx.fillText(
+      `${Math.min(Math.round(timeSec), Math.round(opts.durationSec))}s / ${Math.round(opts.durationSec)}s`,
+      barX + barW,
+      barY + 14 * sf,
+    );
+    ctx.restore();
+  }
+
   // Optional Consistent Reference Avatar Badge
   if (
     opts.avatarImage &&
     opts.avatarImage.complete &&
     opts.avatarImage.naturalWidth > 0
   ) {
-    const r = 46 * sf;
+    const r = 44 * sf;
     const ax = width * 0.125;
-    const ay = height * 0.145;
+    const ay = height * 0.165;
     ctx.save();
     ctx.beginPath();
     ctx.arc(ax, ay, r, 0, Math.PI * 2);
@@ -159,12 +238,77 @@ function renderPostOverlayLayers(
     ctx.restore();
   }
 
+  // Verified Quran / Hadith Source Attribution Badge
+  const cit = opts.data.citation;
+  if (
+    opts.data.showCitationBadge !== false &&
+    cit &&
+    cit.sourceType !== 'none' &&
+    cit.reference
+  ) {
+    ctx.save();
+    const statusPrefix =
+      cit.status === 'verified'
+        ? '✓ Verified'
+        : cit.status === 'warning'
+          ? '! Review'
+          : 'Source';
+    const label = `${statusPrefix} · ${cit.reference}`;
+    ctx.font = `600 ${Math.round(22 * sf)}px "Plus Jakarta Sans", sans-serif`;
+    const bw = Math.min(width * 0.78, ctx.measureText(label).width + 44 * sf);
+    const bh = 44 * sf;
+    const bx = width * 0.5 - bw / 2;
+    const by = height * 0.755;
+
+    drawRoundedRect(ctx, bx, by, bw, bh, 12 * sf);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle =
+      cit.status === 'verified'
+        ? 'rgba(52, 211, 153, 0.72)'
+        : cit.status === 'warning'
+          ? 'rgba(251, 191, 36, 0.72)'
+          : 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 2 * sf;
+    ctx.stroke();
+
+    ctx.fillStyle =
+      cit.status === 'verified'
+        ? '#6ee7b7'
+        : cit.status === 'warning'
+          ? '#fde68a'
+          : '#e2e8f0';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, width * 0.5, by + bh / 2 + 1 * sf);
+    ctx.restore();
+  }
+
   // Optional Kinetic Auto-Captions
   if (opts.captions && opts.captions.length > 0) {
     const activeCue = getActiveCaptionAtTime(opts.captions, timeSec);
     if (activeCue) {
-      drawCaptionOverlayOnCanvas(ctx, activeCue.text, width, height);
+      drawCaptionOverlayOnCanvas(
+        ctx,
+        activeCue,
+        width,
+        height,
+        timeSec,
+        opts.captionStyle ?? 'karaoke-gold',
+      );
     }
+  }
+
+  // Optional Real-Time Symmetric Audio Waveform Layer (Bottom Safe Zone)
+  if (opts.waveform?.enabled) {
+    drawWaveformOverlayOnCanvas(
+      ctx,
+      opts.waveform,
+      timeSec,
+      width,
+      height,
+      opts.audioEnvelope,
+    );
   }
 
   // Optional Brand Watermark (respecting placement)
@@ -424,19 +568,20 @@ export function renderBroadcastFrame(
   // 8. Arabic Calligraphy (#arabic)
   if (data.arabicText) {
     withTransform('arabic', width * 0.5, height * 0.675, () => {
-      const fontName = data.arabicFont || 'Amiri';
-      ctx.font = `700 ${Math.round(58 * scaleFactor)}px "${fontName}", "Amiri", serif`;
+      const fontName = data.arabicFont || 'Amiri Quran';
+      const shaped = wrapRtlText(data.arabicText, data.uthmaniLock !== false);
+      ctx.font = `700 ${Math.round(58 * scaleFactor)}px "${fontName}", "Amiri Quran", "Amiri", serif`;
       ctx.direction = 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const txtW = Math.min(width * 0.78, ctx.measureText(data.arabicText).width + 64 * scaleFactor);
+      const txtW = Math.min(width * 0.78, ctx.measureText(shaped).width + 64 * scaleFactor);
       const boxH = 104 * scaleFactor;
       drawRoundedRect(ctx, -txtW / 2, -boxH / 2, txtW, boxH, 18 * scaleFactor);
       ctx.fillStyle = 'rgba(18, 19, 25, 0.55)';
       ctx.fill();
 
       ctx.fillStyle = '#f6d365';
-      ctx.fillText(data.arabicText, 0, 2 * scaleFactor);
+      ctx.fillText(shaped, 0, 2 * scaleFactor);
       ctx.direction = 'ltr';
     });
   }
@@ -523,7 +668,14 @@ export async function runBroadcastNineStepRender(
     callbacks.onStepUpdate([...steps]);
   };
 
-  const totalFrames = Math.max(1, Math.round(opts.durationSec * opts.fps));
+  const outputFormat: 'mp4' | 'mov' | 'gif' =
+    opts.format === 'gif' ? 'gif' : opts.format === 'mov' ? 'mov' : 'mp4';
+  const isProRes =
+    outputFormat === 'mov' || opts.codecProfile === 'prores_422_hq';
+  const targetFps: 30 | 60 = isProRes ? 60 : opts.fps;
+  const targetW = isProRes || opts.resolution === '4k' ? 2160 : 1080;
+  const targetH = isProRes || opts.resolution === '4k' ? 3840 : 1920;
+  const totalFrames = Math.max(1, Math.round(opts.durationSec * targetFps));
 
   // Step 1: Validate HTML/CSS & GSAP
   setStep(1, 'active');
@@ -532,16 +684,18 @@ export async function runBroadcastNineStepRender(
     setStep(1, 'error');
     throw new Error(opts.parsedScript.errors[0] || 'Invalid GSAP timeline script.');
   }
+  if (isProRes && !ffmpegAvailable) {
+    setStep(1, 'error');
+    throw new Error(
+      '4K 60fps Apple ProRes 422 HQ (.mov) export requires the server FFmpeg encoder.',
+    );
+  }
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready;
   }
   await pauseTick(80);
   if (signal.aborted) throw new Error('Render cancelled');
   setStep(1, 'done');
-
-  const targetW = opts.resolution === '4k' ? 2160 : 1080;
-  const targetH = opts.resolution === '4k' ? 3840 : 1920;
-  const outputFormat: 'mp4' | 'gif' = opts.format === 'gif' ? 'gif' : 'mp4';
 
   // Step 2: Supersampled surface (2160x3840) -> target resolution
   setStep(2, 'active');
@@ -588,11 +742,12 @@ export async function runBroadcastNineStepRender(
       body: JSON.stringify({
         width: targetW,
         height: targetH,
-        resolution: opts.resolution ?? '1080p',
+        resolution: isProRes || opts.resolution === '4k' ? '4k' : '1080p',
         format: outputFormat,
-        fps: opts.fps,
+        codecProfile: isProRes ? 'prores_422_hq' : 'h264',
+        fps: targetFps,
         crf: opts.crf,
-        bitrateMbps: opts.resolution === '4k' ? 22 : 10,
+        bitrateMbps: isProRes ? 220 : targetW === 2160 ? 22 : 10,
         totalFrames,
         filmGrain: opts.stylesheet.filmGrain2Pct || opts.cameraFX.filmGrain,
         sharpen: true,
@@ -606,12 +761,12 @@ export async function runBroadcastNineStepRender(
     }
 
     const { jobId } = (await startRes.json()) as { jobId: string };
-    const batchSize = targetW === 2160 ? 6 : 15;
+    const batchSize = targetW === 2160 ? 6 : 20;
     let batch: { frameIndex: number; dataUrl: string }[] = [];
 
     for (let f = 0; f < totalFrames; f += 1) {
       if (signal.aborted) throw new Error('Render cancelled');
-      const t = f / opts.fps;
+      const t = f / targetFps;
       renderBroadcastFrame(superCtx, opts, t, 2160, 3840);
       if (targetW === 2160) {
         outCtx.clearRect(0, 0, 2160, 3840);
@@ -623,6 +778,10 @@ export async function runBroadcastNineStepRender(
 
       const dataUrl = outCanvas.toDataURL('image/png');
       batch.push({ frameIndex: f, dataUrl });
+
+      if (f % 12 === 0) {
+        await pauseTick(0);
+      }
 
       if (batch.length >= batchSize || f === totalFrames - 1) {
         const uploadRes = await fetch('/api/render/frames', {
@@ -642,7 +801,7 @@ export async function runBroadcastNineStepRender(
         pct,
         f + 1,
         totalFrames,
-        `Captured ${f + 1} / ${totalFrames} PNG frames (${targetW}×${targetH} @ ${opts.fps}fps)`,
+        `Captured ${f + 1} / ${totalFrames} PNG frames (${targetW}×${targetH} @ ${targetFps}fps)`,
       );
     }
 
@@ -705,7 +864,9 @@ export async function runBroadcastNineStepRender(
       totalFrames,
       outputFormat === 'gif'
         ? 'Encoding palette-optimized Animated GIF...'
-        : `Encoding H.264 CRF ${opts.crf} + 3-Layer Audio (-14 LUFS)...`,
+        : isProRes
+          ? 'Encoding Apple ProRes 422 HQ (10-bit 4:2:2) .mov + 48kHz PCM...'
+          : `Encoding H.264 CRF ${opts.crf} + 3-Layer Audio (-14 LUFS)...`,
     );
 
     let eventSource: EventSource | null = null;
@@ -795,13 +956,15 @@ export async function runBroadcastNineStepRender(
         totalFrames,
         outputFormat === 'gif'
           ? 'Animated GIF ready for download'
-          : 'Broadcast MP4 ready for Instagram Reels',
+          : isProRes
+            ? '4K 60fps ProRes 422 HQ (.mov) broadcast master ready'
+            : 'Broadcast MP4 ready for Instagram Reels',
       );
       return {
         jobId,
         previewUrl: verifiedPreviewUrl,
         downloadUrl: verifiedDownloadUrl,
-        filename: `${safeName}-${targetW}x${targetH}-${opts.fps}fps.${outputFormat}`,
+        filename: `${safeName}-${targetW}x${targetH}-${targetFps}fps.${outputFormat}`,
         fileSizeBytes: verifiedBytes,
         codecLabel: finData.codec,
       };

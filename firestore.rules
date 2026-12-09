@@ -39,6 +39,15 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
+    function isValidChainList(arr) {
+      return arr is list &&
+        arr.size() >= 1 &&
+        arr.size() <= 10 &&
+        arr[0] is string &&
+        arr[0].size() >= 1 &&
+        arr[0].size() <= 120;
+    }
+
     // 3. Entity Validation Blueprints
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'updatedAt']) &&
@@ -75,6 +84,10 @@ service cloud.firestore {
         'codeSnippet',
         'ctaLabel',
         'promptText',
+        'citationRef',
+        'citationStatus',
+        'originTemplateId',
+        'lineageChain',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -92,6 +105,10 @@ service cloud.firestore {
         'codeSnippet',
         'ctaLabel',
         'promptText',
+        'citationRef',
+        'citationStatus',
+        'originTemplateId',
+        'lineageChain',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -113,6 +130,10 @@ service cloud.firestore {
       isValidStr(data.codeSnippet, 0, 2000) &&
       isValidStr(data.ctaLabel, 0, 120) &&
       isValidStr(data.promptText, 0, 500) &&
+      isValidStr(data.citationRef, 0, 120) &&
+      (data.citationStatus == 'unverified' || data.citationStatus == 'verified' || data.citationStatus == 'warning') &&
+      isValidStr(data.originTemplateId, 0, 80) &&
+      isValidChainList(data.lineageChain) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -291,6 +312,104 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidExportPreset(data, userId, presetId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'name',
+        'quality',
+        'format',
+        'crf',
+        'includeAudio',
+        'showWatermark',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'name',
+        'quality',
+        'format',
+        'crf',
+        'includeAudio',
+        'showWatermark',
+        'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == presetId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidStr(data.name, 1, 80) &&
+      (data.quality == 'standard' || data.quality == 'hd' || data.quality == 'ultra' || data.quality == 'prores4k') &&
+      (data.format == 'mp4' || data.format == 'mov' || data.format == 'webm' || data.format == 'gif' || data.format == 'png-zip') &&
+      data.crf is int &&
+      data.crf >= 15 &&
+      data.crf <= 24 &&
+      data.includeAudio is bool &&
+      data.showWatermark is bool &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidSharedChain(data, chainId) {
+      return data.keys().hasAll([
+        'chainId',
+        'ownerId',
+        'title',
+        'templateId',
+        'engineId',
+        'themeId',
+        'durationSec',
+        'headline',
+        'subtitle',
+        'arabicText',
+        'codeSnippet',
+        'ctaLabel',
+        'citationRef',
+        'citationStatus',
+        'attributionChain',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'chainId',
+        'ownerId',
+        'title',
+        'templateId',
+        'engineId',
+        'themeId',
+        'durationSec',
+        'headline',
+        'subtitle',
+        'arabicText',
+        'codeSnippet',
+        'ctaLabel',
+        'citationRef',
+        'citationStatus',
+        'attributionChain',
+        'createdAt'
+      ]) &&
+      isValidId(data.chainId) &&
+      data.chainId == chainId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      isValidStr(data.title, 1, 120) &&
+      isValidStr(data.templateId, 1, 80) &&
+      isValidStr(data.engineId, 1, 60) &&
+      isValidStr(data.themeId, 1, 80) &&
+      (data.durationSec is int || data.durationSec is float) &&
+      data.durationSec >= 5 &&
+      data.durationSec <= 60 &&
+      isValidStr(data.headline, 0, 200) &&
+      isValidStr(data.subtitle, 0, 300) &&
+      isValidStr(data.arabicText, 0, 300) &&
+      isValidStr(data.codeSnippet, 0, 2000) &&
+      isValidStr(data.ctaLabel, 0, 120) &&
+      isValidStr(data.citationRef, 0, 120) &&
+      (data.citationStatus == 'unverified' || data.citationStatus == 'verified' || data.citationStatus == 'warning') &&
+      isValidChainList(data.attributionChain) &&
+      data.createdAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -359,6 +478,10 @@ service cloud.firestore {
             'codeSnippet',
             'ctaLabel',
             'promptText',
+            'citationRef',
+            'citationStatus',
+            'originTemplateId',
+            'lineageChain',
             'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(reelId);
@@ -493,6 +616,34 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(genId);
       }
+
+      match /exportPresets/{presetId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          isValidExportPreset(incoming(), userId, presetId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
+      }
+    }
+
+    match /sharedChains/{chainId} {
+      allow get: if isValidId(chainId);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isVerified() &&
+        isValidId(chainId) &&
+        isValidSharedChain(incoming(), chainId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+        isValidId(chainId) &&
+        existing().ownerId == request.auth.uid;
     }
   }
 }

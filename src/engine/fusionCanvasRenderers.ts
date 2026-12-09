@@ -2,6 +2,11 @@ import type { BroadcastRenderOptions } from './broadcastRenderer';
 import { evaluateTargetAtTime } from './gsapScriptParser';
 import { analyzePromptForReel } from './promptSentiment';
 
+function wrapRtl(text: string, lockRtl: boolean): string {
+  if (!lockRtl || !text) return text;
+  return `\u2067${text}\u2069`;
+}
+
 function roundRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -107,11 +112,11 @@ export function renderDigitalScholarFrame(
     ctx.globalAlpha = pulse * 0.7;
     ctx.shadowColor = '#f6d365';
     ctx.shadowBlur = 24 * sf;
-    ctx.font = `700 ${Math.round((i === 0 ? 44 : 32) * sf)}px "${opts.data.arabicFont || 'Amiri'}", serif`;
+    ctx.font = `700 ${Math.round((i === 0 ? 44 : 32) * sf)}px "${opts.data.arabicFont || 'Amiri Quran'}", "Amiri Quran", "Amiri", serif`;
     ctx.fillStyle = '#f6d365';
     ctx.direction = 'rtl';
     ctx.textAlign = 'center';
-    ctx.fillText(verse, floatX, floatY);
+    ctx.fillText(wrapRtl(verse, opts.data.uthmaniLock !== false), floatX, floatY);
     ctx.direction = 'ltr';
     ctx.restore();
   });
@@ -320,13 +325,16 @@ export function renderAyahAlgorithmFrame(
 
   ctx.shadowColor = '#f6d365';
   ctx.shadowBlur = 18 * sf;
-  ctx.font = `700 ${Math.round(58 * sf)}px "${opts.data.arabicFont || 'Amiri'}", serif`;
+  ctx.font = `700 ${Math.round(58 * sf)}px "${opts.data.arabicFont || 'Amiri Quran'}", "Amiri Quran", "Amiri", serif`;
   ctx.fillStyle = '#f6d365';
   ctx.direction = 'rtl';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    opts.data.arabicText || 'وَاعْتَصِمُوا بِحَبْلِ اللَّهِ جَمِيعًا',
+    wrapRtl(
+      opts.data.arabicText || 'وَاعْتَصِمُوا بِحَبْلِ اللَّهِ جَمِيعًا',
+      opts.data.uthmaniLock !== false,
+    ),
     width * 0.5,
     height * 0.31,
   );
@@ -701,10 +709,17 @@ export function renderMasjidFutureFrame(
   ctx.textAlign = 'center';
   ctx.fillText(opts.data.headline || 'Masjid of the Future', cx, height * 0.23);
 
-  ctx.font = `700 ${Math.round(44 * sf)}px "${opts.data.arabicFont || 'Scheherazade New'}", serif`;
+  ctx.font = `700 ${Math.round(44 * sf)}px "${opts.data.arabicFont || 'Amiri Quran'}", "Amiri Quran", "Scheherazade New", serif`;
   ctx.fillStyle = '#f6d365';
   ctx.direction = 'rtl';
-  ctx.fillText(opts.data.arabicText || 'فِي بُيُوتٍ أَذِنَ اللَّهُ أَن تُرْفَعَ', cx, height * 0.75);
+  ctx.fillText(
+    wrapRtl(
+      opts.data.arabicText || 'فِي بُيُوتٍ أَذِنَ اللَّهُ أَن تُرْفَعَ',
+      opts.data.uthmaniLock !== false,
+    ),
+    cx,
+    height * 0.75,
+  );
   ctx.direction = 'ltr';
 
   drawBadgeAndCTA(ctx, opts, timeSec, width, height);
@@ -794,11 +809,18 @@ export function renderPromptToReelFrame(
   });
 
   // Companion Arabic
-  ctx.font = `700 ${Math.round(52 * sf)}px "${opts.data.arabicFont || 'Amiri'}", serif`;
+  ctx.font = `700 ${Math.round(52 * sf)}px "${opts.data.arabicFont || 'Amiri Quran'}", "Amiri Quran", "Amiri", serif`;
   ctx.fillStyle = '#f6d365';
   ctx.direction = 'rtl';
   ctx.textAlign = 'center';
-  ctx.fillText(opts.data.arabicText || analysis.arabicCompanion, width * 0.5, height * 0.7);
+  ctx.fillText(
+    wrapRtl(
+      opts.data.arabicText || analysis.arabicCompanion,
+      opts.data.uthmaniLock !== false,
+    ),
+    width * 0.5,
+    height * 0.7,
+  );
   ctx.direction = 'ltr';
 
   drawBadgeAndCTA(ctx, opts, timeSec, width, height);

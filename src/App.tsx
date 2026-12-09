@@ -1,19 +1,6 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import {
-  Box,
-  Cloud,
-  Film,
-  Grid,
-  LayoutDashboard,
-  MessageSquare,
-  Moon,
-  PenTool,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Sun,
-  Wand2,
-} from 'lucide-react';
+import { Cloud, Moon, Sun, Wand2 } from 'lucide-react';
+import { MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AIReelStudioModal,
@@ -34,6 +21,7 @@ import { QAChecklistModal } from './components/QAChecklistModal';
 import { RightInspector } from './components/RightInspector';
 import { SplitScreenStudio } from './components/SplitScreenStudio';
 import { StudioHeader } from './components/StudioHeader';
+import { StudioSidebar, type AppNavTab } from './components/StudioSidebar';
 import { TemplateGalleryModal } from './components/TemplateGalleryModal';
 import { TemplateLibraryView } from './components/TemplateLibraryView';
 import { ToastContainer } from './components/ToastContainer';
@@ -55,6 +43,7 @@ import { GSAPStageShell } from './gsap/GSAPStageShell';
 import type { GSAPEngineId, GSAPTemplateData } from './gsap/TemplateContext';
 import { auth } from './lib/firebase';
 import {
+  getSharedChain,
   listCloudBrandThemes,
   saveCloudBrandTheme,
   syncUserProfile,
@@ -71,24 +60,26 @@ import type {
 
 const PROJECT_STORAGE_KEY = 'deentech_animator_project_v2';
 const BRAND_STORAGE_KEY = 'deentech_animator_brands_v2';
-const THEME_MODE_STORAGE_KEY = 'deentech_animator_ui_theme_v1';
+const THEME_MODE_STORAGE_KEY = 'silsilah_ui_theme_v2';
+const SIDEBAR_COLLAPSED_KEY = 'silsilah_sidebar_collapsed_v1';
 
 type StudioWorkspaceMode = 'broadcast' | 'storyboard' | 'gsap';
 type MobilePane = 'stage' | 'layers' | 'inspector' | 'timeline';
-type AppNavTab =
-  | 'home'
-  | 'templates'
-  | 'editor'
-  | 'medialab'
-  | 'worlds'
-  | 'livechat'
-  | 'advanced';
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<AppNavTab>('home');
   const [genieSeedImageUrl, setGenieSeedImageUrl] = useState<string | null>(null);
   const patchReelConfig = useReelStore((s) => s.patchConfig);
   const addToast = useReelStore((s) => s.addToast);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
   const [uiTheme, setUiTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem(THEME_MODE_STORAGE_KEY);
@@ -96,7 +87,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return 'dark';
+    return 'light';
   });
 
   useEffect(() => {
@@ -108,6 +99,14 @@ export default function App() {
       // ignore
     }
   }, [uiTheme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(sidebarCollapsed));
+    } catch {
+      // ignore
+    }
+  }, [sidebarCollapsed]);
 
   const [project, setProject] = useState<ProjectDocument>(() => {
     try {
@@ -201,6 +200,101 @@ export default function App() {
         setAiDirectorAvailable(false);
       });
   }, []);
+
+  // Hydrate shared Silsilah attribution URLs (?chainId=... or ?silsilah=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const chainId = params.get('chainId');
+    const silsilahTplId = params.get('silsilah');
+
+    if (chainId) {
+      void getSharedChain(chainId)
+        .then((chain) => {
+          if (!chain) return;
+          const store = useReelStore.getState();
+          store.patchConfig({
+            projectName: chain.title,
+            selectedTemplateId: chain.templateId,
+            themeId: chain.themeId,
+            durationSec: Math.max(5, Math.min(60, chain.durationSec)),
+            headline: chain.headline,
+            subtitle: chain.subtitle,
+            arabicText: chain.arabicText,
+            codeSnippet: chain.codeSnippet,
+            ctaLabel: chain.ctaLabel,
+          });
+          store.patchCitation({
+            reference: chain.citationRef,
+            status: chain.citationStatus,
+          });
+          store.setLineage({
+            originTemplateId: chain.templateId,
+            originTitle: chain.title,
+            chainSlug: chain.chainId,
+            attributionChain: [...chain.attributionChain, 'Your Remix'].slice(-10),
+            remixDepth: Math.min(10, chain.attributionChain.length + 1),
+          });
+          setActiveNav('editor');
+          addToast({
+            kind: 'success',
+            title: 'Loaded Silsilah Chain',
+            message: `Remixing "${chain.title}" with Isnad attribution.`,
+          });
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (silsilahTplId) {
+      const matched =
+        GSAP_PRESET_TEMPLATES.find((t) => t.id === silsilahTplId) ??
+        GSAP_PRESET_TEMPLATES[0];
+      const rawDur = Number(params.get('dur'));
+      const validDur =
+        Number.isFinite(rawDur) && rawDur >= 5 && rawDur <= 60
+          ? Math.round(rawDur)
+          : Math.min(60, Math.max(15, matched.durationSec));
+      const citRef = params.get('cit') || '';
+      const citSrc = params.get('src');
+      const originLabel = params.get('origin') || matched.name;
+      const store = useReelStore.getState();
+
+      store.patchConfig({
+        selectedTemplateId: matched.id,
+        headline: matched.data.headline,
+        subtitle: matched.data.subtitle,
+        arabicText: matched.data.arabicText,
+        codeSnippet: matched.data.codeSnippet || '',
+        ctaLabel: matched.data.ctaLabel,
+        badge: matched.data.badge,
+        durationSec: validDur,
+      });
+      if (citRef) {
+        store.patchCitation({
+          sourceType:
+            citSrc === 'hadith' || citSrc === 'scholar' || citSrc === 'quran'
+              ? citSrc
+              : 'quran',
+          reference: citRef,
+          status: 'unverified',
+        });
+      }
+      store.setLineage({
+        originTemplateId: matched.id,
+        originTitle: originLabel,
+        chainSlug: `silsilah-${matched.engineId}`,
+        attributionChain: ['Silsilah Root Library', originLabel, 'Your Remix'],
+        remixDepth: 2,
+      });
+      setActiveNav('editor');
+      addToast({
+        kind: 'info',
+        title: 'Silsilah Link Loaded',
+        message: `Opened "${originLabel}" (${validDur}s 9:16).`,
+      });
+    }
+  }, [addToast]);
 
   // Track Firebase Auth state & sync creator profile + cloud brand themes
   useEffect(() => {
@@ -537,20 +631,38 @@ export default function App() {
         name: record.title || matched.name,
         themeId: record.themeId || matched.themeId,
       }));
-      patchReelConfig({
+      const store = useReelStore.getState();
+      store.patchConfig({
+        projectName: record.title || matched.name,
         selectedTemplateId: matched.id,
+        themeId: record.themeId || matched.themeId,
         headline: record.headline || matched.data.headline,
         subtitle: record.subtitle || matched.data.subtitle,
         arabicText: record.arabicText || matched.data.arabicText,
         codeSnippet: record.codeSnippet || matched.data.codeSnippet || '',
         ctaLabel: record.ctaLabel || matched.data.ctaLabel,
         prompt: record.promptText || matched.data.promptText || '',
-        durationSec: Math.max(5, Math.min(30, record.durationSec)),
+        durationSec: Math.max(5, Math.min(60, record.durationSec)),
       });
+      if (record.citationRef) {
+        store.patchCitation({
+          reference: record.citationRef,
+          status: record.citationStatus || 'unverified',
+        });
+      }
+      if (record.lineageChain && record.lineageChain.length > 0) {
+        store.setLineage({
+          originTemplateId: record.originTemplateId || matched.id,
+          originTitle: record.title || matched.name,
+          chainSlug: `silsilah-${matched.engineId}`,
+          attributionChain: record.lineageChain,
+          remixDepth: record.lineageChain.length,
+        });
+      }
       setActiveNav('editor');
       setStudioMode('broadcast');
     },
-    [patchReelConfig],
+    [],
   );
 
   const handleAddScene = useCallback(() => {
@@ -748,140 +860,37 @@ export default function App() {
     setActiveNav('worlds');
   }, []);
 
-  const NAV_ITEMS: { id: AppNavTab; label: string; icon: typeof LayoutDashboard }[] = [
-    { id: 'home', label: 'Home', icon: LayoutDashboard },
-    { id: 'templates', label: 'Templates', icon: Grid },
-    { id: 'editor', label: 'Reel Studio', icon: PenTool },
-    { id: 'medialab', label: 'AI Lab', icon: Film },
-    { id: 'worlds', label: '3D Worlds', icon: Box },
-    { id: 'livechat', label: 'Live & Chat', icon: MessageSquare },
-    { id: 'advanced', label: 'IDE', icon: SlidersHorizontal },
-  ];
+  const handleNewReel = useCallback(() => {
+    patchReelConfig({
+      projectName: 'Untitled Islamic-Tech Reel',
+      prompt: '',
+    });
+    setActiveNav('home');
+  }, [patchReelConfig]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F9FAFB] text-[#111827] dark:bg-[#020617] dark:text-[#E3E1EB]">
-      {/* Minimalist Top Bar for Silsilah Studio Navigation */}
-      <header className="sticky top-0 z-50 border-b border-zinc-200 bg-white/85 px-4 py-2.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/85">
-        <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-3">
-          {/* Left: Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveNav('home')}
-            className="flex shrink-0 cursor-pointer items-center gap-2.5 text-left whitespace-nowrap"
-          >
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-amber-400 text-slate-950 shadow-sm">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div>
-              <span className="block text-sm font-bold tracking-tight text-zinc-900 dark:text-white">
-                Silsilah Studio
-              </span>
-              <span className="block font-code text-[10px] text-emerald-600 dark:text-emerald-400">
-                @deen.and.tech
-              </span>
-            </div>
-          </button>
+    <MotionConfig reducedMotion="user">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#FAF9F5] text-[#18181B] lg:flex-row dark:bg-[#141413] dark:text-[#F4F3EE]">
+      <StudioSidebar
+        activeNav={activeNav}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        uiTheme={uiTheme}
+        firebaseUser={firebaseUser}
+        onSelectNav={setActiveNav}
+        onNewReel={handleNewReel}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        onOpenMobile={() => setMobileSidebarOpen(true)}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        onToggleTheme={() =>
+          setUiTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+        }
+        onOpenCloudReels={() => setCloudReelsOpen(true)}
+        onOpenAudioStudio={() => setAudioOpen(true)}
+        onOpenQA={() => setQaOpen(true)}
+      />
 
-          {/* Center: Clean Minimalist Single-Line Nav Links */}
-          <nav
-            aria-label="Primary studio navigation"
-            className="hidden items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-100/80 p-1 lg:flex dark:border-slate-800 dark:bg-slate-900/90"
-          >
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeNav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveNav(item.id)}
-                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
-                    active
-                      ? 'bg-white text-emerald-700 shadow-xs dark:bg-emerald-500 dark:text-slate-950'
-                      : 'text-zinc-600 hover:text-zinc-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Right: Actions + Light/Dark Theme Toggle */}
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCloudReelsOpen(true)}
-              className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 sm:inline-flex whitespace-nowrap dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <Cloud className="h-3.5 w-3.5 text-emerald-500" />
-              <span>Cloud</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setQaOpen(true)}
-              aria-label="Quality assurance check"
-              className="hidden cursor-pointer items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 xl:inline-flex whitespace-nowrap dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-500" />
-              <span>QA</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setUiTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
-              }
-              aria-label={`Switch to ${uiTheme === 'dark' ? 'light' : 'dark'} theme`}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 whitespace-nowrap dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              {uiTheme === 'dark' ? (
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
-              ) : (
-                <Moon className="h-3.5 w-3.5 text-indigo-600" />
-              )}
-              <span className="hidden sm:inline">
-                {uiTheme === 'dark' ? 'Light' : 'Dark'}
-              </span>
-            </button>
-
-            {activeNav !== 'editor' && (
-              <button
-                type="button"
-                onClick={() => setActiveNav('editor')}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 whitespace-nowrap dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                <span>Open Studio</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile / Tablet Scrollable Nav Strip */}
-        <div className="mt-2 flex gap-1 overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-100 p-1 lg:hidden dark:border-slate-800 dark:bg-slate-900">
-          {NAV_ITEMS.map((item) => {
-            const active = activeNav === item.id;
-            return (
-              <button
-                key={`mob-${item.id}`}
-                type="button"
-                onClick={() => setActiveNav(item.id)}
-                className={`shrink-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition whitespace-nowrap ${
-                  active
-                    ? 'bg-white text-emerald-700 shadow-xs dark:bg-emerald-500 dark:text-slate-950'
-                    : 'text-zinc-600 dark:text-slate-300'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </header>
-
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
       {activeNav === 'home' && (
         <main className="flex-1">
           <HomeView
@@ -906,6 +915,7 @@ export default function App() {
         <SplitScreenStudio
           ffmpegAvailable={ffmpegAvailable}
           onOpenCloudReels={() => setCloudReelsOpen(true)}
+          onOpenAudit={() => setQaOpen(true)}
         />
       )}
 
@@ -1292,6 +1302,7 @@ export default function App() {
       )}
         </>
       )}
+      </div>
 
       {/* Studio Modals & Drawers */}
       <TemplateGalleryModal
@@ -1319,8 +1330,15 @@ export default function App() {
         onClose={() => setQaOpen(false)}
         project={exportReadyProject}
         ffmpegAvailable={ffmpegAvailable}
+        mode={activeNav === 'editor' ? 'reel-studio' : 'pro-ide'}
+        onJumpToContentTab={() => {
+          setActiveNav('editor');
+          useReelStore.getState().setConfiguratorTab('content');
+        }}
         onProceedToExport={() => {
-          if (studioMode === 'broadcast') {
+          if (activeNav === 'editor') {
+            useReelStore.getState().setConfiguratorTab('export');
+          } else if (studioMode === 'broadcast') {
             setRenderSignal((s) => s + 1);
           } else {
             setExportOpen(true);
@@ -1334,6 +1352,7 @@ export default function App() {
         project={exportReadyProject}
         imageCache={imageCacheRef.current}
         ffmpegAvailable={ffmpegAvailable}
+        firebaseUser={firebaseUser}
       />
 
       <BlueprintsDrawer
@@ -1365,5 +1384,6 @@ export default function App() {
 
       <ToastContainer />
     </div>
+    </MotionConfig>
   );
 }

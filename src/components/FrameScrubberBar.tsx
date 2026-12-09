@@ -281,7 +281,7 @@ export const FrameScrubberBar = forwardRef<
   };
 
   return (
-    <div className="w-full max-w-lg rounded-lg border border-[#C5C5D5] bg-[#F4F2FC] p-3 dark:border-[#444653] dark:bg-[#1A1B22]">
+    <div className="w-full max-w-lg rounded-xl border border-[#E5E3DC] bg-white p-3 shadow-2xs dark:border-[#2F2F2C] dark:bg-[#21211F]">
       {/* Transport Controls & Tabular Frame Readout */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
@@ -290,7 +290,7 @@ export const FrameScrubberBar = forwardRef<
             onClick={() => handleStep(-10)}
             aria-label="Back 10 frames"
             title="Back 10 frames (Shift + Left Arrow)"
-            className="font-code flex h-8 min-w-[34px] cursor-pointer items-center justify-center rounded border border-[#C5C5D5] bg-[#EEEDF6] px-1.5 text-[11px] font-semibold text-[#1A1B22] transition hover:bg-[#E3E1EB] whitespace-nowrap shrink-0 dark:border-[#444653] dark:bg-[#292931] dark:text-[#E3E1EB] dark:hover:bg-[#353642]"
+            className="font-code flex h-8 min-w-[34px] cursor-pointer items-center justify-center rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-1.5 text-[11px] font-semibold text-[#18181B] transition hover:bg-[#F3F1EC] whitespace-nowrap shrink-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
             -10f
           </button>
@@ -299,14 +299,14 @@ export const FrameScrubberBar = forwardRef<
             onClick={() => handleStep(-1)}
             aria-label="Previous frame"
             title="Previous frame (Left Arrow)"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-[#C5C5D5] bg-[#EEEDF6] text-[#1A1B22] transition hover:bg-[#E3E1EB] shrink-0 dark:border-[#444653] dark:bg-[#292931] dark:text-[#E3E1EB] dark:hover:bg-[#353642]"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] text-[#18181B] transition hover:bg-[#F3F1EC] shrink-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
             <StepBack className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onTogglePlay}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded bg-[#006D37] px-3 text-xs font-semibold text-white transition hover:opacity-90 whitespace-nowrap shrink-0 dark:bg-[#61DE8A] dark:text-[#00391A]"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 text-xs font-semibold text-white transition hover:bg-[#0D655E] whitespace-nowrap shrink-0 dark:bg-[#10B981] dark:text-[#042F2E]"
           >
             {isPlaying ? (
               <>
@@ -325,7 +325,7 @@ export const FrameScrubberBar = forwardRef<
             onClick={() => handleStep(1)}
             aria-label="Next frame"
             title="Next frame (Right Arrow)"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-[#C5C5D5] bg-[#EEEDF6] text-[#1A1B22] transition hover:bg-[#E3E1EB] shrink-0 dark:border-[#444653] dark:bg-[#292931] dark:text-[#E3E1EB] dark:hover:bg-[#353642]"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] text-[#18181B] transition hover:bg-[#F3F1EC] shrink-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
             <StepForward className="h-3.5 w-3.5" />
           </button>
@@ -334,7 +334,7 @@ export const FrameScrubberBar = forwardRef<
             onClick={() => handleStep(10)}
             aria-label="Forward 10 frames"
             title="Forward 10 frames (Shift + Right Arrow)"
-            className="font-code flex h-8 min-w-[34px] cursor-pointer items-center justify-center rounded border border-[#C5C5D5] bg-[#EEEDF6] px-1.5 text-[11px] font-semibold text-[#1A1B22] transition hover:bg-[#E3E1EB] whitespace-nowrap shrink-0 dark:border-[#444653] dark:bg-[#292931] dark:text-[#E3E1EB] dark:hover:bg-[#353642]"
+            className="font-code flex h-8 min-w-[34px] cursor-pointer items-center justify-center rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-1.5 text-[11px] font-semibold text-[#18181B] transition hover:bg-[#F3F1EC] whitespace-nowrap shrink-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
             +10f
           </button>
@@ -343,7 +343,7 @@ export const FrameScrubberBar = forwardRef<
             onClick={onRestart}
             aria-label="Restart playback"
             title="Restart from Frame 0"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded border border-[#C5C5D5] bg-[#EEEDF6] text-[#1A1B22] transition hover:bg-[#E3E1EB] shrink-0 dark:border-[#444653] dark:bg-[#292931] dark:text-[#E3E1EB] dark:hover:bg-[#353642]"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] text-[#18181B] transition hover:bg-[#F3F1EC] shrink-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
@@ -351,7 +351,7 @@ export const FrameScrubberBar = forwardRef<
 
         <span
           ref={readoutRef}
-          className="font-code text-xs font-medium tabular-nums text-[#3953BD] dark:text-[#B9C3FF]"
+          className="font-code text-xs font-medium tabular-nums text-[#0F766E] dark:text-[#34D399]"
         >
           {formatReadout(committedFrame, totalFrames, fps, durationSec)}
         </span>
@@ -362,7 +362,7 @@ export const FrameScrubberBar = forwardRef<
         <div
           ref={tooltipRef}
           aria-hidden="true"
-          className={`pointer-events-none absolute -top-7 left-0 z-30 rounded-md border border-[#C5C5D5] bg-[#1A1B22] px-2 py-0.5 text-[10px] font-semibold text-white shadow-md transition-opacity duration-150 whitespace-nowrap dark:border-[#444653] dark:bg-[#FBF8FF] dark:text-[#1A1B22] ${
+          className={`pointer-events-none absolute -top-7 left-0 z-30 rounded-md border border-[#E5E3DC] bg-[#18181B] px-2 py-0.5 text-[10px] font-semibold text-white shadow-md transition-opacity duration-150 whitespace-nowrap dark:border-[#2F2F2C] dark:bg-[#FAF9F5] dark:text-[#18181B] ${
             tooltipVisible ? 'opacity-100' : 'opacity-0'
           }`}
           style={{ willChange: 'transform, opacity' }}
@@ -397,13 +397,13 @@ export const FrameScrubberBar = forwardRef<
             }
           }}
           onKeyDown={handleTrackKeyDown}
-          className="relative flex h-9 w-full cursor-pointer touch-none items-center select-none rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3953BD] dark:focus-visible:ring-[#B9C3FF]"
+          className="relative flex h-9 w-full cursor-pointer touch-none items-center select-none rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#34D399]"
         >
           {/* Rail Background */}
-          <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#C5C5D5] dark:bg-[#292931]">
+          <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#E5E3DC] dark:bg-[#2F2F2C]">
             <div
               ref={fillRef}
-              className="h-full w-full origin-left bg-gradient-to-r from-[#3953BD] to-[#006D37] dark:from-[#B9C3FF] dark:to-[#61DE8A]"
+              className="h-full w-full origin-left bg-gradient-to-r from-[#0F766E] to-[#10B981] dark:from-[#10B981] dark:to-[#6EE7B7]"
               style={{ transform: 'scaleX(0)', willChange: 'transform' }}
             />
           </div>
@@ -428,7 +428,7 @@ export const FrameScrubberBar = forwardRef<
                   onCommitFrame(kf.frameIndex);
                 }}
                 style={{ left: `${pct.toFixed(3)}%` }}
-                className="absolute top-1/2 z-10 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full bg-[#735C00] transition-transform hover:scale-125 dark:bg-[#E5C457]"
+                className="absolute top-1/2 z-10 h-4 w-1.5 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full bg-[#8A6A00] transition-transform hover:scale-125 dark:bg-[#E5C457]"
               />
             );
           })}
@@ -437,7 +437,7 @@ export const FrameScrubberBar = forwardRef<
           <div
             ref={thumbRef}
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-0 z-20 h-4 w-4 -ml-2 rounded-full border-2 border-white bg-[#3953BD] shadow-md dark:border-[#121319] dark:bg-[#B9C3FF]"
+            className="pointer-events-none absolute top-1/2 left-0 z-20 h-4 w-4 -ml-2 rounded-full border-2 border-white bg-[#0F766E] shadow-md dark:border-[#141413] dark:bg-[#34D399]"
             style={{
               transform: 'translate3d(0px, -50%, 0)',
               willChange: 'transform',

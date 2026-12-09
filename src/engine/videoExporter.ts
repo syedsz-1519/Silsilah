@@ -117,6 +117,11 @@ export async function runProjectExport(
   onProgress: (state: ExportProgressState) => void,
   signal: AbortSignal,
 ): Promise<void> {
+  if (config.format === 'mov') {
+    throw new Error(
+      '4K 60fps Apple ProRes 422 HQ (.mov) export requires server FFmpeg.',
+    );
+  }
   const quality = EXPORT_QUALITY_PRESETS[config.quality];
   const totalDuration = Math.max(1, getTotalDuration(project));
   const safeBaseName =

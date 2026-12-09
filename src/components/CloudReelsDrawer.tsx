@@ -19,6 +19,7 @@ import {
   saveCloudReel,
   type CloudReelRecord,
 } from '../lib/firestoreReels';
+import { useReelStore } from '../store/useReelStore';
 
 interface CloudReelsDrawerProps {
   isOpen: boolean;
@@ -109,6 +110,7 @@ export function CloudReelsDrawer({
     setSaving(true);
     setErrorMsg(null);
     setNoticeMsg(null);
+    const storeState = useReelStore.getState();
     try {
       const saved = await saveCloudReel(
         user,
@@ -124,6 +126,10 @@ export function CloudReelsDrawer({
           codeSnippet: currentData.codeSnippet,
           ctaLabel: currentData.ctaLabel,
           promptText: currentData.promptText ?? '',
+          citationRef: storeState.citation.reference,
+          citationStatus: storeState.citation.status,
+          originTemplateId: storeState.lineage.originTemplateId,
+          lineageChain: storeState.lineage.attributionChain,
         },
         asNewCopy ? undefined : (activeReelId ?? undefined),
       );
@@ -345,9 +351,15 @@ export function CloudReelsDrawer({
                             <div className="truncate text-xs font-bold text-[#1A1B22] dark:text-[#E3E1EB]">
                               {r.title}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-[#444653] dark:text-[#C5C5D5]">
+                            <div className="mt-0.5 text-[11px] text-[#444653] tabular-nums dark:text-[#C5C5D5]">
                               {r.engineId} · {r.durationSec}s
+                              {r.citationRef ? ` · ${r.citationRef}` : ''}
                             </div>
+                            {r.lineageChain.length > 0 && (
+                              <div className="mt-0.5 truncate text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
+                                {r.lineageChain.join(' → ')}
+                              </div>
+                            )}
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button

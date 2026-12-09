@@ -130,6 +130,25 @@
           "description": "Optional Prompt-to-Reel source prompt",
           "maxLength": 500
         },
+        "citationRef": {
+          "type": "string",
+          "description": "Quran Surah:Ayah or Hadith reference",
+          "maxLength": 120
+        },
+        "citationStatus": {
+          "type": "string",
+          "enum": ["unverified", "verified", "warning"],
+          "description": "Source verification state"
+        },
+        "originTemplateId": {
+          "type": "string",
+          "description": "Origin Silsilah template ID",
+          "maxLength": 80
+        },
+        "lineageChain": {
+          "type": "array",
+          "description": "Bounded attribution chain (1 to 10 items)"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -155,6 +174,10 @@
         "codeSnippet",
         "ctaLabel",
         "promptText",
+        "citationRef",
+        "citationStatus",
+        "originTemplateId",
+        "lineageChain",
         "createdAt",
         "updatedAt"
       ]
@@ -440,6 +463,159 @@
         "notes",
         "createdAt"
       ]
+    },
+    "SharedChain": {
+      "title": "Shared Silsilah Chain",
+      "description": "Publicly resolvable immutable Silsilah template lineage snapshot without PII.",
+      "type": "object",
+      "properties": {
+        "chainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "engineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "themeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "headline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "arabicText": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "codeSnippet": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "ctaLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "citationRef": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "citationStatus": {
+          "type": "string",
+          "enum": ["unverified", "verified", "warning"]
+        },
+        "attributionChain": {
+          "type": "array",
+          "description": "Ordered attribution chain (1 to 10 entries)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "chainId",
+        "ownerId",
+        "title",
+        "templateId",
+        "engineId",
+        "themeId",
+        "durationSec",
+        "headline",
+        "subtitle",
+        "arabicText",
+        "codeSnippet",
+        "ctaLabel",
+        "citationRef",
+        "citationStatus",
+        "attributionChain",
+        "createdAt"
+      ]
+    },
+    "ExportPreset": {
+      "title": "Creator Export Preset",
+      "description": "Reusable custom CRF and broadcast resolution configuration saved by a creator.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "quality": {
+          "type": "string",
+          "enum": ["standard", "hd", "ultra", "prores4k"]
+        },
+        "format": {
+          "type": "string",
+          "enum": ["mp4", "mov", "webm", "gif", "png-zip"]
+        },
+        "crf": {
+          "type": "integer",
+          "description": "H.264 CRF target clamped between 15 and 24"
+        },
+        "includeAudio": {
+          "type": "boolean"
+        },
+        "showWatermark": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "quality",
+        "format",
+        "crf",
+        "includeAudio",
+        "showWatermark",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -474,6 +650,14 @@
     "/users/{userId}/mediaGenerations/{genId}": {
       "schema": { "$ref": "#/entities/MediaGeneration" },
       "description": "User-owned metadata records for generated media, transcripts, and 3D worlds."
+    },
+    "/users/{userId}/exportPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/ExportPreset" },
+      "description": "User-owned reusable CRF and broadcast resolution export presets."
+    },
+    "/sharedChains/{chainId}": {
+      "schema": { "$ref": "#/entities/SharedChain" },
+      "description": "Immutable shareable Silsilah template lineage snapshots."
     }
   }
 }

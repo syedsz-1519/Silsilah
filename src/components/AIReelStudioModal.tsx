@@ -1,5 +1,11 @@
 import { Loader2, Play, Sparkles, Wand2, X } from 'lucide-react';
-import { useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useEffect, useState } from 'react';
+import {
+  getBackdropMotion,
+  getModalPanelMotion,
+  getStageOverlayMotion,
+} from '../lib/motionPresets';
 
 export interface AIVideoSpec {
   templateId: string;
@@ -64,7 +70,21 @@ export function AIReelStudioModal({
   const [error, setError] = useState<string | null>(null);
   const [generatedSpec, setGeneratedSpec] = useState<AIVideoSpec | null>(null);
 
-  if (!isOpen) return null;
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const backdropMotion = getBackdropMotion(prefersReducedMotion);
+  const panelMotion = getModalPanelMotion(prefersReducedMotion);
+  const cardMotion = getStageOverlayMotion(prefersReducedMotion);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   const handleGenerate = async () => {
     const trimmed = prompt.trim();
@@ -113,13 +133,31 @@ export function AIReelStudioModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label="AI Reel Studio"
-    >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#C5C5D5] bg-[#FBF8FF] text-[#1A1B22] shadow-2xl dark:border-[#444653] dark:bg-[#1A1B22] dark:text-[#E3E1EB]">
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="ai-reel-studio-backdrop"
+          initial={backdropMotion.initial}
+          animate={backdropMotion.animate}
+          exit={backdropMotion.exit}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              onClose();
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="AI Reel Studio"
+        >
+          <motion.div
+            key="ai-reel-studio-panel"
+            initial={panelMotion.initial}
+            animate={panelMotion.animate}
+            exit={panelMotion.exit}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#C5C5D5] bg-[#FBF8FF] text-[#1A1B22] shadow-2xl dark:border-[#444653] dark:bg-[#1A1B22] dark:text-[#E3E1EB]"
+          >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#C5C5D5] bg-[#F4F2FC] px-5 py-4 dark:border-[#444653] dark:bg-[#121319]">
           <div className="flex items-center gap-2.5">
@@ -248,8 +286,15 @@ export function AIReelStudioModal({
           )}
 
           {/* Generated Video Spec Output */}
-          {generatedSpec && (
-            <div className="space-y-3 rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-4 dark:border-[#444653] dark:bg-[#121319]">
+          <AnimatePresence>
+            {generatedSpec && (
+              <motion.div
+                key="ai-generated-spec-card"
+                initial={cardMotion.initial}
+                animate={cardMotion.animate}
+                exit={cardMotion.exit}
+                className="space-y-3 rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-4 dark:border-[#444653] dark:bg-[#121319]"
+              >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs">
                   <span className="font-code rounded bg-[#3953BD]/15 px-2 py-0.5 font-semibold text-[#3953BD] dark:bg-[#B9C3FF]/15 dark:text-[#B9C3FF]">
@@ -344,10 +389,13 @@ export function AIReelStudioModal({
                   <span>Load &amp; Start CRF 18 Render</span>
                 </button>
               </div>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

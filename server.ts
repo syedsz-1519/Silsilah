@@ -51,7 +51,8 @@ interface RenderJobMeta {
   fps: 30 | 60;
   crf: number;
   bitrateMbps: number;
-  format: 'mp4' | 'gif';
+  format: 'mp4' | 'mov' | 'gif';
+  codecProfile: 'h264' | 'prores_422_hq';
   totalFrames: number;
   receivedFrames: number;
   progress: number;
@@ -169,6 +170,7 @@ function resolveJobPath(jobId: string, ...segments: string[]): string | null {
 }
 
 let ffmpegAvailableCache: boolean | null = null;
+let proresAvailableCache: boolean | null = null;
 async function checkFFmpegAvailable(): Promise<boolean> {
   if (ffmpegAvailableCache !== null) return ffmpegAvailableCache;
   try {
@@ -180,9 +182,25 @@ async function checkFFmpegAvailable(): Promise<boolean> {
   return ffmpegAvailableCache;
 }
 
+async function checkProResAvailable(): Promise<boolean> {
+  if (proresAvailableCache !== null) return proresAvailableCache;
+  try {
+    const { stdout } = await execFileAsync('ffmpeg', ['-encoders'], { timeout: 3000 });
+    proresAvailableCache = /\bprores_ks\b/.test(stdout);
+  } catch {
+    proresAvailableCache = false;
+  }
+  return proresAvailableCache;
+}
+
 async function processEncodeJob(job: RenderJobMeta): Promise<void> {
   const inputPattern = resolveJobPath(job.id, 'frame_%06d.png');
-  const outFilename = job.format === 'gif' ? 'output.gif' : 'output.mp4';
+  const outFilename =
+    job.format === 'gif'
+      ? 'output.gif'
+      : job.format === 'mov'
+        ? 'output.mov'
+        : 'output.mp4';
   const outputFile = resolveJobPath(job.id, outFilename);
   if (!inputPattern || !outputFile) {
     throw new Error('Invalid render paths');
@@ -239,7 +257,8 @@ async function processEncodeJob(job: RenderJobMeta): Promise<void> {
     return;
   }
 
-  vfParts.push('format=yuv420p');
+  const isProRes = job.format === 'mov' || job.codecProfile === 'prores_422_hq';
+  vfParts.push(isProRes ? 'format=yuv422p10le' : 'format=yuv420p');
 
   const baseDurationSec = Math.max(1, job.totalFrames / job.fps);
   const activeVoicePath =
@@ -399,6 +418,48 @@ async function processEncodeJob(job: RenderJobMeta): Promise<void> {
     args.push('-vf', vfParts.join(','));
   }
 
+  if (isProRes) {
+    args.push(
+      '-frames:v',
+      String(targetFrameCount),
+      '-c:v',
+      'prores_ks',
+      '-profile:v',
+      '3',
+      '-pix_fmt',
+      'yuv422p10le',
+      '-vendor',
+      'apl0',
+      '-r',
+      String(job.fps),
+      '-colorspace',
+      'bt709',
+      '-color_primaries',
+      'bt709',
+      '-color_trc',
+      'bt709',
+      '-movflags',
+      '+faststart',
+    );
+
+    if (hasAudioPipeline) {
+      args.push('-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '2', '-shortest');
+    }
+
+    args.push(outputFile);
+
+    await execFileAsync('ffmpeg', args, { timeout: 480_000 });
+    const stat = fs.statSync(outputFile);
+    job.outputFile = outputFile;
+    job.fileSizeBytes = stat.size;
+    const audioLabel = hasAudioPipeline ? ' · PCM 24-bit 48kHz (-14 LUFS)' : '';
+    job.codec = `Apple ProRes 422 HQ (prores_ks · ${job.width}×${job.height} · 10-bit 4:2:2 · ${job.fps}fps${audioLabel})`;
+    job.progress = 100;
+    job.state = 'completed';
+    emitJobUpdate(job);
+    return;
+  }
+
   args.push(
     '-frames:v',
     String(targetFrameCount),
@@ -430,7 +491,7 @@ async function processEncodeJob(job: RenderJobMeta): Promise<void> {
 
   args.push(outputFile);
 
-  await execFileAsync('ffmpeg', args, { timeout: 240_000 });
+  await execFileAsync('ffmpeg', args, { timeout: 360_000 });
   const stat = fs.statSync(outputFile);
   job.outputFile = outputFile;
   job.fileSizeBytes = stat.size;
@@ -484,9 +545,15 @@ async function createApp() {
 
   app.get('/api/render/capabilities', async (_req, res) => {
     const ffmpegAvailable = await checkFFmpegAvailable();
+    const proresAvailable = ffmpegAvailable ? await checkProResAvailable() : false;
     res.json({
       ffmpegAvailable,
-      encoders: ffmpegAvailable ? ['libx264', 'aac', 'gif'] : [],
+      proresAvailable,
+      encoders: ffmpegAvailable
+        ? proresAvailable
+          ? ['libx264', 'prores_ks', 'aac', 'pcm_s24le', 'gif']
+          : ['libx264', 'aac', 'gif']
+        : [],
       maxResolution: '2160x3840',
       maxFps: 60,
       aiDirectorAvailable: Boolean(geminiAi),
@@ -568,8 +635,27 @@ Refine the user's rough idea into concise, inspiring copy:
     const voiceKey = typeof body.voiceKey === 'string' ? body.voiceKey.toLowerCase() : 'adam';
     const voiceId = ELEVENLABS_VOICE_ALLOWLIST[voiceKey];
     const voiceSpeed = Math.max(0.8, Math.min(1.2, Number(body.voiceSpeed) || 1.0));
+    const rawPitch = Number(body.voicePitch);
+    const voicePitch = Number.isFinite(rawPitch)
+      ? Math.max(0.5, Math.min(2.0, Number(rawPitch.toFixed(2))))
+      : 1.0;
     const language =
       body.language === 'ar' || body.language === 'bilingual' ? body.language : 'en';
+
+    // Map 0.5..2.0 pitch/depth multiplier dynamically onto ElevenLabs voice_settings
+    const pitchDivergence = Math.min(1, Math.abs(voicePitch - 1.0) / 0.8);
+    const baseStability = language === 'ar' ? 0.68 : 0.62;
+    const voiceSettings = {
+      stability: Number(
+        Math.max(0.28, Math.min(0.82, baseStability - pitchDivergence * 0.28)).toFixed(2),
+      ),
+      similarity_boost: 0.78,
+      style: Number(
+        Math.min(0.85, Math.max(0.05, 0.15 + pitchDivergence * 0.7)).toFixed(2),
+      ),
+      use_speaker_boost: true,
+      speed: voiceSpeed,
+    };
 
     if (!voiceId) {
       res.status(400).json({ error: 'Invalid voice selection.' });
@@ -593,11 +679,7 @@ Refine the user's rough idea into concise, inspiring copy:
           body: JSON.stringify({
             text,
             model_id: 'eleven_multilingual_v2',
-            voice_settings: {
-              stability: language === 'ar' ? 0.62 : 0.55,
-              similarity_boost: 0.78,
-              speed: voiceSpeed,
-            },
+            voice_settings: voiceSettings,
           }),
           signal: AbortSignal.timeout(25_000),
         },
@@ -611,12 +693,51 @@ Refine the user's rough idea into concise, inspiring copy:
         return;
       }
 
-      const audioBuf = Buffer.from(await ttsResp.arrayBuffer());
+      let audioBuf: Buffer = Buffer.from(await ttsResp.arrayBuffer());
+
+      // Apply tempo-preserving acoustic pitch shift when voicePitch !== 1.0
+      if (Math.abs(voicePitch - 1.0) >= 0.01) {
+        const token = crypto.randomUUID();
+        const rawMp3 = path.join(RENDER_BASE_DIR, `tts-raw-${token}.mp3`);
+        const pitchedMp3 = path.join(RENDER_BASE_DIR, `tts-pitched-${token}.mp3`);
+        try {
+          fs.writeFileSync(rawMp3, audioBuf);
+          const atempo = buildAtempoChain(1 / voicePitch);
+          const pitchedFilter = `asetrate=44100*${voicePitch.toFixed(3)},aresample=44100,${atempo}`;
+          await execFileAsync(
+            'ffmpeg',
+            [
+              '-y',
+              '-i',
+              rawMp3,
+              '-af',
+              pitchedFilter,
+              '-codec:a',
+              'libmp3lame',
+              '-b:a',
+              '128k',
+              pitchedMp3,
+            ],
+            { timeout: 15_000 },
+          );
+          if (fs.existsSync(pitchedMp3)) {
+            audioBuf = fs.readFileSync(pitchedMp3);
+          }
+        } catch {
+          // Fall back gracefully to unshifted ElevenLabs audio if FFmpeg filter fails
+        } finally {
+          fs.rmSync(rawMp3, { force: true });
+          fs.rmSync(pitchedMp3, { force: true });
+        }
+      }
+
       res.json({
         ok: true,
         mimeType: 'audio/mpeg',
         voiceKey,
         voiceSpeed,
+        voicePitch,
+        voiceSettings,
         language,
         base64Audio: `data:audio/mpeg;base64,${audioBuf.toString('base64')}`,
       });
@@ -652,6 +773,180 @@ Refine the user's rough idea into concise, inspiring copy:
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed generating BGM preview.',
+      });
+    }
+  });
+
+  app.post('/api/islamic/verify-citation', async (req, res) => {
+    const body = req.body ?? {};
+    const sourceType =
+      body.sourceType === 'hadith' || body.sourceType === 'scholar'
+        ? body.sourceType
+        : 'quran';
+    const rawReference =
+      typeof body.reference === 'string' ? body.reference.trim() : '';
+    const rawArabic =
+      typeof body.arabicText === 'string' ? body.arabicText.trim() : '';
+
+    if (!rawReference && !rawArabic) {
+      res.status(400).json({
+        error: 'Provide a Surah:Ayah (e.g. 20:114) or Hadith/scholar reference.',
+      });
+      return;
+    }
+
+    if (rawReference.length > 200 || rawArabic.length > 500) {
+      res.status(400).json({ error: 'Citation query exceeds allowed length.' });
+      return;
+    }
+
+    const fetchAlQuranAyah = async (surah: number, ayah: number) => {
+      const resp = await fetch(
+        `https://api.alquran.cloud/v1/ayah/${surah}:${ayah}/editions/quran-uthmani,en.sahih`,
+        { signal: AbortSignal.timeout(8000) },
+      );
+      if (!resp.ok) return null;
+      const json = (await resp.json()) as {
+        code?: number;
+        data?: Array<{
+          text?: string;
+          numberInSurah?: number;
+          surah?: { englishName?: string; name?: string; number?: number };
+        }>;
+      };
+      if (!Array.isArray(json.data) || json.data.length < 2) return null;
+      const uthmani = json.data[0];
+      const en = json.data[1];
+      if (!uthmani?.text) return null;
+      const surahNum = uthmani.surah?.number ?? surah;
+      const ayahNum = uthmani.numberInSurah ?? ayah;
+      const surahName = uthmani.surah?.englishName || `Surah ${surahNum}`;
+      return {
+        ok: true,
+        status: 'verified' as const,
+        sourceType: 'quran' as const,
+        reference: `${surahName} (${surahNum}:${ayahNum})`,
+        arabicVerifiedText: uthmani.text,
+        translationSnippet: (en?.text || '').slice(0, 280),
+        gradingLabel: 'Quran · Mutawatir (AlQuran Cloud Uthmani)',
+        sourceUrl: `https://quran.com/${surahNum}/${ayahNum}`,
+        checkedAt: new Date().toISOString(),
+      };
+    };
+
+    try {
+      if (sourceType === 'quran') {
+        const refMatch = rawReference.match(/\b(\d{1,3})\s*[:\/]\s*(\d{1,3})\b/);
+        if (refMatch) {
+          const surah = Number(refMatch[1]);
+          const ayah = Number(refMatch[2]);
+          if (surah >= 1 && surah <= 114 && ayah >= 1 && ayah <= 286) {
+            const quranResult = await fetchAlQuranAyah(surah, ayah);
+            if (quranResult) {
+              res.json(quranResult);
+              return;
+            }
+          }
+          res.status(404).json({
+            error: `Could not verify Quran reference ${surah}:${ayah}. Confirm the Surah (1-114) and Ayah number.`,
+          });
+          return;
+        }
+      }
+
+      if (!geminiAi) {
+        res.status(sourceType === 'quran' ? 400 : 503).json({
+          error:
+            sourceType === 'quran'
+              ? 'Enter Quran references as Surah:Ayah (for example 20:114 or 94:5) for direct Uthmani verification.'
+              : 'GEMINI_API_KEY is not configured for Search-grounded Hadith verification. Use Surah:Ayah (e.g. 20:114) for direct Quran verification.',
+        });
+        return;
+      }
+
+      const groundingPrompt = `Verify this Islamic ${sourceType} citation honestly using Google Search. Never guess or fabricate a grading.
+Reference: "${rawReference || 'Unspecified'}"
+Arabic text (if provided): "${rawArabic || 'None'}"
+
+Respond using these exact single-line labels:
+STATUS: VERIFIED | WARNING | UNVERIFIED
+SURAH_AYAH: <number:number if Quran else NONE>
+NORMALIZED_REF: <canonical book + number or Surah Name (x:y)>
+GRADING: <e.g. Quran Mutawatir | Sahih (al-Bukhari) | Hasan | Da'if - Caution | Unconfirmed>
+ARABIC: <exact Arabic text with tashkeel if confirmed, else NONE>
+TRANSLATION: <concise accurate English translation, max 240 chars>`;
+
+      const response = await geminiAi.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: groundingPrompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      });
+
+      const txt = response.text ?? '';
+      const readField = (key: string) => {
+        const m = txt.match(new RegExp(`^${key}:\\s*(.+)$`, 'mi'));
+        return m ? m[1].trim() : '';
+      };
+
+      const surahAyahStr = readField('SURAH_AYAH');
+      const resolvedPair = surahAyahStr.match(/\b(\d{1,3})\s*[:\/]\s*(\d{1,3})\b/);
+      if (sourceType === 'quran' && resolvedPair) {
+        const quranResult = await fetchAlQuranAyah(
+          Number(resolvedPair[1]),
+          Number(resolvedPair[2]),
+        );
+        if (quranResult) {
+          res.json(quranResult);
+          return;
+        }
+      }
+
+      const chunks =
+        response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const firstUrl =
+        chunks.find((c) => c.web?.uri)?.web?.uri ||
+        (sourceType === 'hadith'
+          ? `https://sunnah.com/search?q=${encodeURIComponent(rawReference)}`
+          : 'https://quran.com');
+
+      const rawStatus = readField('STATUS').toUpperCase();
+      const gradingLabel =
+        readField('GRADING') || 'Search-grounded verification completed';
+      const normalizedRef = readField('NORMALIZED_REF') || rawReference;
+      const arabicCandidate = readField('ARABIC');
+      const translationCandidate = readField('TRANSLATION');
+
+      const isWeakOrWarning =
+        rawStatus === 'WARNING' ||
+        rawStatus === 'UNVERIFIED' ||
+        /da'?if|weak|mawdu|fabricated|unconfirmed/i.test(gradingLabel);
+
+      res.json({
+        ok: true,
+        status:
+          rawStatus === 'VERIFIED' && !isWeakOrWarning ? 'verified' : 'warning',
+        sourceType,
+        reference: normalizedRef,
+        arabicVerifiedText:
+          arabicCandidate && arabicCandidate.toUpperCase() !== 'NONE'
+            ? arabicCandidate
+            : rawArabic,
+        translationSnippet:
+          translationCandidate && translationCandidate.toUpperCase() !== 'NONE'
+            ? translationCandidate.slice(0, 280)
+            : '',
+        gradingLabel,
+        sourceUrl: firstUrl,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? `Source verification failed: ${err.message}`
+            : 'Source verification failed.',
       });
     }
   });
@@ -749,9 +1044,29 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
     }
 
     const body = req.body ?? {};
+    const format: 'mp4' | 'mov' | 'gif' =
+      body.format === 'mov' ? 'mov' : body.format === 'gif' ? 'gif' : 'mp4';
+    const codecProfile: 'h264' | 'prores_422_hq' =
+      format === 'mov' || body.codecProfile === 'prores_422_hq'
+        ? 'prores_422_hq'
+        : 'h264';
+
+    if (format === 'mov' || codecProfile === 'prores_422_hq') {
+      const proresAvailable = await checkProResAvailable();
+      if (!proresAvailable) {
+        res.status(503).json({
+          error: 'Apple ProRes (prores_ks) encoder is unavailable on server FFmpeg.',
+        });
+        return;
+      }
+    }
+
     let width = 1080;
     let height = 1920;
-    if (body.width === 720) {
+    if (format === 'mov' || codecProfile === 'prores_422_hq') {
+      width = 2160;
+      height = 3840;
+    } else if (body.width === 720) {
       width = 720;
       height = 1280;
     } else if (body.width === 2160 || body.resolution === '4k') {
@@ -759,13 +1074,19 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
       height = 3840;
     }
 
-    const fps: 30 | 60 = body.fps === 30 ? 30 : 60;
+    const fps: 30 | 60 =
+      format === 'mov' || codecProfile === 'prores_422_hq'
+        ? 60
+        : body.fps === 30
+          ? 30
+          : 60;
     const crf = Math.max(14, Math.min(28, Number(body.crf) || 18));
+    const defaultBitrate =
+      codecProfile === 'prores_422_hq' ? 220 : width === 2160 ? 22 : 10;
     const bitrateMbps = Math.max(
       4,
-      Math.min(28, Number(body.bitrateMbps) || (width === 2160 ? 22 : 10)),
+      Math.min(250, Number(body.bitrateMbps) || defaultBitrate),
     );
-    const format: 'mp4' | 'gif' = body.format === 'gif' ? 'gif' : 'mp4';
     const totalFrames = Math.max(1, Math.min(3600, Math.round(Number(body.totalFrames) || 60)));
     const filmGrain = Boolean(body.filmGrain);
     const sharpen = body.sharpen !== false;
@@ -803,6 +1124,7 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
       crf,
       bitrateMbps,
       format,
+      codecProfile,
       totalFrames,
       receivedFrames: 0,
       progress: 2,
@@ -830,6 +1152,7 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
       crf,
       bitrateMbps,
       format,
+      codecProfile,
       totalFrames,
     });
   });
@@ -1120,14 +1443,21 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
       return;
     }
     const job = jobs.get(jobId);
-    const ext = job?.format === 'gif' ? 'gif' : 'mp4';
+    const ext =
+      job?.format === 'gif' ? 'gif' : job?.format === 'mov' ? 'mov' : 'mp4';
     const outputFile = resolveJobPath(jobId, `output.${ext}`);
     if (!outputFile || !fs.existsSync(outputFile)) {
       res.status(404).json({ error: 'Rendered media not found' });
       return;
     }
+    const contentType =
+      ext === 'gif'
+        ? 'image/gif'
+        : ext === 'mov'
+          ? 'video/quicktime'
+          : 'video/mp4';
     res.sendFile(outputFile, {
-      headers: { 'Content-Type': ext === 'gif' ? 'image/gif' : 'video/mp4' },
+      headers: { 'Content-Type': contentType },
     });
   });
 
@@ -1138,7 +1468,8 @@ Provide concise, crisp copy (headline <= 6 words, subtitle <= 12 words), authent
       return;
     }
     const job = jobs.get(jobId);
-    const ext = job?.format === 'gif' ? 'gif' : 'mp4';
+    const ext =
+      job?.format === 'gif' ? 'gif' : job?.format === 'mov' ? 'mov' : 'mp4';
     const outputFile = resolveJobPath(jobId, `output.${ext}`);
     if (!outputFile || !fs.existsSync(outputFile)) {
       res.status(404).json({ error: 'Rendered media not found' });

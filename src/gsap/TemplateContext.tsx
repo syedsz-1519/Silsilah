@@ -19,6 +19,21 @@ export type GSAPEngineId =
 
 export type SentimentMode = 'auto' | 'positive' | 'tech' | 'balanced';
 
+export interface GSAPChapterMeta {
+  id: string;
+  title: string;
+  role: string;
+  durationSec: number;
+  summary: string;
+}
+
+export interface GSAPCitationMeta {
+  sourceType: 'quran' | 'hadith' | 'scholar' | 'none';
+  reference: string;
+  status: 'unverified' | 'verified' | 'warning';
+  gradingLabel?: string;
+}
+
 export interface GSAPTemplateData {
   badge: string;
   headline: string;
@@ -34,6 +49,11 @@ export interface GSAPTemplateData {
   promptText?: string;
   sentimentOverride?: SentimentMode;
   stackItems?: string[];
+  chapters?: GSAPChapterMeta[];
+  citation?: GSAPCitationMeta;
+  showCitationBadge?: boolean;
+  uthmaniLock?: boolean;
+  lineageSlug?: string;
 }
 
 export interface TemplateContextValue {

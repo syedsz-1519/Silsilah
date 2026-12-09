@@ -1,10 +1,16 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
 } from 'react';
+import {
+  evaluateWaveformBars,
+  type AudioEnvelopeData,
+  type WaveformVisualizerConfig,
+} from '../engine/audioWaveform';
 import { TemplateProvider, type GSAPEngineId, type GSAPTemplateData } from '../gsap/TemplateContext';
 import type { GSAPTimelineControls } from '../gsap/useGSAPTimeline';
 import { AppShowcaseTemplate } from '../gsap/templates/AppShowcaseTemplate';
@@ -39,7 +45,11 @@ interface BroadcastGSAPViewportProps {
   safeZoneVisible: boolean;
   initialAutoPlay: boolean;
   initialSeekSec: number;
+  waveform?: WaveformVisualizerConfig;
+  audioEnvelope?: AudioEnvelopeData | null;
 }
+
+const WAVEFORM_BAR_INDICES = Array.from({ length: 24 }, (_, idx) => idx);
 
 export const BroadcastGSAPViewport = forwardRef<
   BroadcastGSAPViewportHandle,
@@ -54,12 +64,36 @@ export const BroadcastGSAPViewport = forwardRef<
     safeZoneVisible,
     initialAutoPlay,
     initialSeekSec,
+    waveform,
+    audioEnvelope,
   },
   ref,
 ) {
   const tlRef = useRef<GSAPTimelineControls | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const barRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const [scaleFactor, setScaleFactor] = useState<number>(292 / 360);
+
+  const syncDomWaveformAtTime = useCallback(
+    (timeSec: number) => {
+      if (!waveform?.enabled) return;
+      const magnitudes = evaluateWaveformBars(
+        timeSec,
+        waveform.smoothing,
+        24,
+        audioEnvelope,
+      );
+      for (let i = 0; i < 24; i += 1) {
+        const node = barRefs.current[i];
+        if (!node) continue;
+        const mag = magnitudes[i];
+        const scaleY = Math.max(0.14, mag);
+        node.style.transform = `scaleY(${scaleY.toFixed(3)})`;
+        node.style.opacity = String(0.76 + mag * 0.24);
+      }
+    },
+    [audioEnvelope, waveform?.enabled, waveform?.smoothing],
+  );
 
   useEffect(() => {
     const el = hostRef.current;
@@ -79,20 +113,39 @@ export const BroadcastGSAPViewport = forwardRef<
     return () => obs.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (!waveform?.enabled) return undefined;
+    syncDomWaveformAtTime(tlRef.current?.getTime() ?? initialSeekSec);
+
+    let rafId = 0;
+    const tick = () => {
+      const tl = tlRef.current;
+      if (tl) {
+        syncDomWaveformAtTime(tl.getTime());
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [initialSeekSec, syncDomWaveformAtTime, waveform?.enabled]);
+
   useImperativeHandle(
     ref,
     () => ({
       seekTime: (seconds: number) => {
         tlRef.current?.seek(seconds);
+        syncDomWaveformAtTime(seconds);
       },
       play: () => {
         tlRef.current?.play();
       },
       pause: () => {
         tlRef.current?.pause();
+        syncDomWaveformAtTime(tlRef.current?.getTime() ?? initialSeekSec);
       },
       restart: () => {
         tlRef.current?.restart();
+        syncDomWaveformAtTime(0);
       },
       getTime: () => {
         return tlRef.current?.getTime() ?? initialSeekSec;
@@ -101,7 +154,7 @@ export const BroadcastGSAPViewport = forwardRef<
         return tlRef.current?.isPlaying ?? false;
       },
     }),
-    [initialSeekSec],
+    [initialSeekSec, syncDomWaveformAtTime],
   );
 
   const renderEngine = () => {
@@ -158,6 +211,40 @@ export const BroadcastGSAPViewport = forwardRef<
           {renderEngine()}
         </TemplateProvider>
       </div>
+
+      {waveform?.enabled && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-white/15 bg-[#0c101a]/55"
+          style={{
+            top: '87.9%',
+            padding: `${2.5 * (scaleFactor * (360 / 1080)) * 1}px`,
+            paddingLeft: `${Math.max(5, 7 * scaleFactor * 0.45)}px`,
+            paddingRight: `${Math.max(5, 7 * scaleFactor * 0.45)}px`,
+            height: `${Math.max(14, 18 * scaleFactor)}px`,
+            borderRadius: `${Math.max(4, 5 * scaleFactor)}px`,
+            gap: `${Math.max(2, 3 * scaleFactor * 0.9)}px`,
+          }}
+        >
+          {WAVEFORM_BAR_INDICES.map((barIdx) => (
+            <span
+              key={barIdx}
+              ref={(el) => {
+                barRefs.current[barIdx] = el;
+              }}
+              className="block rounded-full"
+              style={{
+                width: `${Math.max(2, 2.7 * scaleFactor)}px`,
+                height: `${Math.max(10, 13 * scaleFactor)}px`,
+                backgroundColor: waveform.color || '#61DE8A',
+                boxShadow: `0 0 ${Math.max(3, 4 * scaleFactor)}px ${waveform.color || '#61DE8A'}`,
+                transformOrigin: 'center center',
+                willChange: 'transform, opacity',
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       {cameraFX.lightLeak && (
         <div

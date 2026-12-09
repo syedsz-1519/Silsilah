@@ -1,4 +1,5 @@
 import {
+  CheckCircle2,
   Cloud,
   Eye,
   Film,
@@ -6,10 +7,12 @@ import {
   Loader2,
   Pause,
   Play,
+  ShieldCheck,
   Sparkles,
   Wand2,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   useCallback,
   useEffect,
@@ -17,6 +20,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { getBackdropMotion, getStageOverlayMotion } from '../lib/motionPresets';
 import { GSAP_PRESET_TEMPLATES } from '../data/gsapTemplates';
 import { STUDIO_CURATED_THEMES } from '../data/studioPresets';
 import {
@@ -52,6 +56,7 @@ import { VideoPlayer } from './VideoPlayer';
 interface SplitScreenStudioProps {
   ffmpegAvailable: boolean;
   onOpenCloudReels: () => void;
+  onOpenAudit?: () => void;
 }
 
 const DEFAULT_STYLESHEET: VideoStylesheetConfig = {
@@ -78,6 +83,7 @@ const DEFAULT_CAMERA_FX: CameraFX = {
 export function SplitScreenStudio({
   ffmpegAvailable,
   onOpenCloudReels,
+  onOpenAudit,
 }: SplitScreenStudioProps) {
   const {
     prompt,
@@ -90,6 +96,14 @@ export function SplitScreenStudio({
     selectedTemplateId,
     customAvatarDataUrl,
     autoCaptionsEnabled,
+    captionStyle,
+    captionSourceMode,
+    customCaptionText,
+    chapters,
+    citation,
+    showCitationBadge,
+    uthmaniLock,
+    lineage,
     themeId,
     arabicFont,
     watermarkEnabled,
@@ -98,6 +112,7 @@ export function SplitScreenStudio({
     voiceId,
     voiceLanguage,
     voiceSpeed,
+    voicePitch,
     autoPaceVoice,
     smartTrimToVoice,
     musicMood,
@@ -112,6 +127,7 @@ export function SplitScreenStudio({
     renderProgress,
     renderStepMessage,
     renderedOutput,
+    patchConfig,
     setVoiceoverDataUrl,
     setRenderState,
     addHistoryEntry,
@@ -180,17 +196,35 @@ export function SplitScreenStudio({
       ctaLabel,
       handle: watermarkText || '@deen.and.tech',
       promptText: prompt,
+      chapters,
+      citation: {
+        sourceType: citation.sourceType,
+        reference: citation.reference,
+        status: citation.status,
+        gradingLabel: citation.gradingLabel,
+      },
+      showCitationBadge,
+      uthmaniLock,
+      lineageSlug: lineage.chainSlug,
     }),
     [
       activePreset.data,
       arabicFont,
       arabicText,
       badge,
+      chapters,
+      citation.gradingLabel,
+      citation.reference,
+      citation.sourceType,
+      citation.status,
       codeSnippet,
       ctaLabel,
       headline,
+      lineage.chainSlug,
       prompt,
+      showCitationBadge,
       subtitle,
+      uthmaniLock,
       watermarkText,
     ],
   );
@@ -198,9 +232,25 @@ export function SplitScreenStudio({
   const captions = useMemo(
     () =>
       autoCaptionsEnabled
-        ? generateAutoCaptions(prompt, headline, durationSec)
+        ? generateAutoCaptions(prompt, headline, durationSec, {
+            arabicText,
+            sourceMode: captionSourceMode,
+            customText: customCaptionText,
+            voiceSpeed,
+            uthmaniLock,
+          })
         : [],
-    [autoCaptionsEnabled, durationSec, headline, prompt],
+    [
+      arabicText,
+      autoCaptionsEnabled,
+      captionSourceMode,
+      customCaptionText,
+      durationSec,
+      headline,
+      prompt,
+      uthmaniLock,
+      voiceSpeed,
+    ],
   );
 
   const renderOptions: BroadcastRenderOptions = useMemo(
@@ -216,15 +266,18 @@ export function SplitScreenStudio({
       crf,
       resolution,
       format: exportFormat,
+      codecProfile: exportFormat === 'mov' ? 'prores_422_hq' : 'h264',
       watermarkEnabled,
       watermarkText,
       watermarkPosition,
       captions,
+      captionStyle,
       avatarImage: loadedAvatarImgRef.current,
     }),
     [
       activePreset,
       activeTheme,
+      captionStyle,
       captions,
       crf,
       durationSec,
@@ -241,16 +294,32 @@ export function SplitScreenStudio({
 
   const totalFrames = Math.max(1, Math.round(durationSec * fps));
 
-  const keyframes = useMemo<ScrubberKeyframe[]>(
-    () =>
-      parsedScript.steps.map((step) => ({
-        frameIndex: Math.min(totalFrames - 1, Math.round(step.startAt * fps)),
-        timeSec: step.startAt,
-        selector: step.rawSelector,
-        label: `${step.rawSelector} (${step.duration.toFixed(2)}s)`,
-      })),
-    [fps, parsedScript.steps, totalFrames],
-  );
+  const chapterTimelineRanges = useMemo(() => {
+    let cursor = 0;
+    return chapters.map((ch) => {
+      const startSec = cursor;
+      cursor += Math.max(1, ch.durationSec);
+      return { ...ch, startSec, endSec: cursor };
+    });
+  }, [chapters]);
+
+  const keyframes = useMemo<ScrubberKeyframe[]>(() => {
+    const scriptMarks = parsedScript.steps.map((step) => ({
+      frameIndex: Math.min(totalFrames - 1, Math.round(step.startAt * fps)),
+      timeSec: step.startAt,
+      selector: step.rawSelector,
+      label: `${step.rawSelector} (${step.duration.toFixed(2)}s)`,
+    }));
+    const chapterMarks = chapterTimelineRanges.slice(1).map((ch) => ({
+      frameIndex: Math.min(totalFrames - 1, Math.round(ch.startSec * fps)),
+      timeSec: ch.startSec,
+      selector: ch.id,
+      label: `${ch.title} (${ch.startSec}s)`,
+    }));
+    return [...scriptMarks, ...chapterMarks].sort(
+      (a, b) => a.frameIndex - b.frameIndex,
+    );
+  }, [chapterTimelineRanges, fps, parsedScript.steps, totalFrames]);
 
   const drawFrameImperative = useCallback(
     (frameIdx: number) => {
@@ -281,6 +350,22 @@ export function SplitScreenStudio({
     drawFrameImperative(liveFrameRef.current);
   }, [drawFrameImperative, stageMode]);
 
+  const drawLatestRef = useRef(drawFrameImperative);
+  useEffect(() => {
+    drawLatestRef.current = drawFrameImperative;
+  }, [drawFrameImperative]);
+
+  const attachCanvasRef = useCallback((node: HTMLCanvasElement | null) => {
+    canvasRef.current = node;
+    if (node) {
+      drawLatestRef.current(liveFrameRef.current);
+    }
+  }, []);
+
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const stageBackdropMotion = getBackdropMotion(prefersReducedMotion);
+  const stageOverlayMotion = getStageOverlayMotion(prefersReducedMotion);
+
   // 60fps Canvas playback loop (zero React re-renders per frame)
   useEffect(() => {
     if (stageMode !== 'live' || previewMode !== 'canvas') return undefined;
@@ -294,7 +379,7 @@ export function SplitScreenStudio({
       if (isPlayingRef.current) {
         const nextFrame = (liveFrameRef.current + dt * fps) % totalFrames;
         drawFrameImperative(nextFrame);
-        if (now - lastSyncCommitRef.current > 240) {
+        if (now - lastSyncCommitRef.current > 120) {
           lastSyncCommitRef.current = now;
           setCommittedFrame(Math.round(nextFrame));
         }
@@ -316,7 +401,8 @@ export function SplitScreenStudio({
         const fr = Math.round(sec * fps) % totalFrames;
         liveFrameRef.current = fr;
         scrubberRef.current?.syncFrame(fr);
-      }, 65);
+        setCommittedFrame(fr);
+      }, 80);
       return () => window.clearInterval(timer);
     }
     gsapViewportRef.current?.pause();
@@ -339,6 +425,18 @@ export function SplitScreenStudio({
     liveFrameRef.current = frameIdx;
     setCommittedFrame(frameIdx);
   }, []);
+
+  const handleSeekTime = useCallback(
+    (sec: number) => {
+      const targetFrame = Math.min(
+        totalFrames - 1,
+        Math.max(0, Math.round(sec * fps)),
+      );
+      handleImperativeScrub(targetFrame);
+      handleCommitFrame(targetFrame);
+    },
+    [fps, handleCommitFrame, handleImperativeScrub, totalFrames],
+  );
 
   const handleTogglePlay = useCallback(() => {
     setIsPlaying((prev) => {
@@ -379,6 +477,14 @@ export function SplitScreenStudio({
 
   const handleGenerateReel = useCallback(async () => {
     if (renderStatus === 'rendering') return;
+    if (exportFormat === 'mov' && !ffmpegAvailable) {
+      addToast({
+        kind: 'warning',
+        title: 'Server FFmpeg Required',
+        message: '4K 60fps ProRes 422 HQ (.mov) export requires server FFmpeg.',
+      });
+      return;
+    }
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -386,7 +492,10 @@ export function SplitScreenStudio({
     setRenderState({
       renderStatus: 'rendering',
       renderProgress: 3,
-      renderStepMessage: 'Preparing 3-layer audio & 60fps render pipeline...',
+      renderStepMessage:
+        exportFormat === 'mov'
+          ? 'Preparing 4K 60fps ProRes 422 HQ (.mov) render pipeline...'
+          : 'Preparing 3-layer audio & 60fps render pipeline...',
       renderedOutput: null,
     });
 
@@ -419,6 +528,7 @@ export function SplitScreenStudio({
               text: speechText.slice(0, 750),
               voiceKey: voiceId,
               voiceSpeed,
+              voicePitch,
               language: voiceLanguage,
             }),
             signal: controller.signal,
@@ -510,6 +620,9 @@ export function SplitScreenStudio({
         filename: result.filename,
         fileSizeBytes: result.fileSizeBytes,
         codecLabel: result.codecLabel,
+        citationRef: citation.reference,
+        originTemplateId: lineage.originTemplateId,
+        lineageChain: lineage.attributionChain,
       });
 
       addToast({
@@ -571,22 +684,25 @@ export function SplitScreenStudio({
   const isRendering = renderStatus === 'rendering';
 
   return (
-    <div className="flex min-h-[calc(100vh-58px)] flex-col bg-[#020617] text-slate-100 lg:flex-row">
-      {/* LEFT PANEL (~32%): Unified Reel Configurator Sidebar */}
-      <div className="w-full shrink-0 lg:h-[calc(100vh-58px)] lg:w-[34%] xl:w-[32%]">
+    <div className="flex min-h-full flex-col bg-[#FAF9F5] text-[#18181B] lg:h-full lg:flex-row dark:bg-[#141413] dark:text-[#F4F3EE]">
+      {/* LEFT PANEL: Unified Reel Configurator Sidebar */}
+      <div className="w-full shrink-0 lg:h-full lg:w-[37%] xl:w-[34%]">
         <ReelConfiguratorSidebar
           onGenerateReel={() => void handleGenerateReel()}
           onCancelRender={handleCancelRender}
           ffmpegAvailable={ffmpegAvailable}
+          captions={captions}
+          currentTimeSec={committedFrame / fps}
+          onSeekTime={handleSeekTime}
         />
       </div>
 
-      {/* RIGHT PANEL (~68%): Real-Time Preview Stage & Floating Glass Action Bar */}
-      <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-[radial-gradient(circle_at_top,_rgba(16,185,129,0.12),_transparent_52%),radial-gradient(circle_at_bottom_right,_rgba(251,191,36,0.08),_transparent_45%)] px-4 pt-4 pb-24 sm:px-6 lg:h-[calc(100vh-58px)] lg:overflow-y-auto">
+      {/* RIGHT PANEL: Real-Time Preview Stage & Centered Action Bar */}
+      <main className="relative flex flex-1 flex-col items-center justify-between overflow-x-hidden bg-[radial-gradient(circle_at_top,_rgba(15,118,110,0.06),_transparent_56%)] px-4 pt-4 pb-6 sm:px-6 lg:h-full lg:overflow-y-auto dark:bg-[radial-gradient(circle_at_top,_rgba(16,185,129,0.10),_transparent_52%)]">
         {/* Stage Top Control Bar */}
         <div className="flex w-full max-w-2xl flex-wrap items-center justify-between gap-2">
           {/* Dual Mode + Output Toggle */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 p-1 backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E5E3DC] bg-white p-1 shadow-2xs dark:border-[#2F2F2C] dark:bg-[#21211F]">
             <button
               type="button"
               onClick={() => {
@@ -595,8 +711,8 @@ export function SplitScreenStudio({
               }}
               className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                 stageMode === 'live' && previewMode === 'canvas'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'bg-[#0F766E] text-white dark:bg-[#10B981] dark:text-[#042F2E]'
+                  : 'text-[#52524E] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-[#F4F3EE]'
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
@@ -611,8 +727,8 @@ export function SplitScreenStudio({
               }}
               className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                 stageMode === 'live' && previewMode === 'gsap'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
+                  ? 'bg-[#0F766E] text-white dark:bg-[#10B981] dark:text-[#042F2E]'
+                  : 'text-[#52524E] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-[#F4F3EE]'
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -626,7 +742,7 @@ export function SplitScreenStudio({
                 className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                   stageMode === 'output'
                     ? 'bg-amber-400 text-slate-950'
-                    : 'text-amber-300 hover:bg-amber-400/15'
+                    : 'text-[#8A6A00] hover:bg-amber-400/15 dark:text-amber-300'
                 }`}
               >
                 <Film className="h-3.5 w-3.5" />
@@ -635,49 +751,75 @@ export function SplitScreenStudio({
             )}
           </div>
 
-          {/* Right Status + Safe Grid */}
+          {/* Right Status, FPS Switch & Safe Grid */}
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => patchConfig({ fps: fps === 60 ? 30 : 60 })}
+              title="Toggle between 60fps broadcast and 30fps fast preview export"
+              className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 font-code text-[11px] font-semibold tabular-nums transition whitespace-nowrap ${
+                fps === 30
+                  ? 'border-amber-500/40 bg-amber-500/10 text-[#8A6A00] dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-300'
+                  : 'border-[#E5E3DC] bg-white text-[#52524E] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#21211F] dark:text-[#A1A09A]'
+              }`}
+            >
+              <span>{fps}fps {fps === 30 ? 'Fast' : 'Broadcast'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSafeZoneVisible((v) => !v)}
-              className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap ${
                 safeZoneVisible
-                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-white'
+                  ? 'border-[#0F766E]/40 bg-[#0F766E]/10 text-[#0F766E] dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                  : 'border-[#E5E3DC] bg-white text-[#52524E] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#21211F] dark:text-[#A1A09A]'
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
               <span>9:16 Safe Grid</span>
             </button>
 
-            <span className="hidden rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1 font-code text-[11px] text-slate-300 sm:inline-block">
-              {resolution === '4k' ? '2160×3840' : '1080×1920'} · {fps}fps
+            <span className="hidden font-code text-[11px] font-medium text-[#6B6A65] tabular-nums sm:inline-block dark:text-[#A1A09A]">
+              {resolution === '4k' ? '2160×3840' : '1080×1920'} · {durationSec}s
             </span>
           </div>
         </div>
 
         {/* Center 9:16 Focal Stage */}
         <div className="my-4 flex w-full flex-col items-center justify-center gap-3.5">
-          {stageMode === 'output' && renderedOutput && !isRendering ? (
-            <div className="w-full max-w-[360px]">
-              <VideoPlayer
-                videoUrl={renderedOutput.previewUrl}
-                downloadUrl={renderedOutput.downloadUrl}
-                filename={renderedOutput.filename}
-                codecLabel={renderedOutput.codecLabel}
-                fileSizeBytes={renderedOutput.fileSizeBytes}
-              />
-            </div>
-          ) : (
-            <div className="relative aspect-[9/16] w-[276px] overflow-hidden rounded-[26px] border border-slate-700/80 bg-slate-950 shadow-[0_24px_70px_-15px_rgba(16,185,129,0.22)] sm:w-[300px]">
-              {previewMode === 'canvas' ? (
-                <canvas
-                  ref={canvasRef}
-                  width={540}
-                  height={960}
-                  className="h-full w-full object-cover"
+          <AnimatePresence mode="wait" initial={false}>
+            {stageMode === 'output' && renderedOutput && !isRendering ? (
+              <motion.div
+                key="stage-output"
+                initial={stageOverlayMotion.initial}
+                animate={stageOverlayMotion.animate}
+                exit={stageOverlayMotion.exit}
+                className="w-full max-w-[360px]"
+              >
+                <VideoPlayer
+                  videoUrl={renderedOutput.previewUrl}
+                  downloadUrl={renderedOutput.downloadUrl}
+                  filename={renderedOutput.filename}
+                  codecLabel={renderedOutput.codecLabel}
+                  fileSizeBytes={renderedOutput.fileSizeBytes}
                 />
-              ) : (
+              </motion.div>
+            ) : (
+              <motion.div
+                key="stage-live"
+                initial={stageOverlayMotion.initial}
+                animate={stageOverlayMotion.animate}
+                exit={stageOverlayMotion.exit}
+                className="relative aspect-[9/16] w-[276px] overflow-hidden rounded-[26px] border border-[#E5E3DC] bg-[#09090B] shadow-xl sm:w-[300px] dark:border-[#2F2F2C]"
+              >
+                {previewMode === 'canvas' ? (
+                  <canvas
+                    ref={attachCanvasRef}
+                    width={540}
+                    height={960}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
                 <BroadcastGSAPViewport
                   ref={gsapViewportRef}
                   engineId={activePreset.engineId}
@@ -691,11 +833,108 @@ export function SplitScreenStudio({
                 />
               )}
 
-              {/* Live Auto-Caption Preview Overlay in GSAP DOM mode */}
+              {/* Live Multi-Chapter + Verified Citation Overlays in GSAP DOM mode */}
+              {previewMode === 'gsap' && chapters.length > 1 && (
+                <div className="pointer-events-none absolute inset-x-4 top-[11%] z-20 space-y-1">
+                  <div className="flex gap-1">
+                    {chapterTimelineRanges.map((ch) => {
+                      const curSec = committedFrame / fps;
+                      const active = curSec >= ch.startSec && curSec <= ch.endSec;
+                      return (
+                        <div
+                          key={ch.id}
+                          style={{ flexGrow: Math.max(1, ch.durationSec) }}
+                          className={`h-1 rounded-full ${
+                            active
+                              ? 'bg-amber-400'
+                              : curSec > ch.endSec
+                                ? 'bg-emerald-400/80'
+                                : 'bg-white/25'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {previewMode === 'gsap' &&
+                showCitationBadge &&
+                citation.sourceType !== 'none' &&
+                citation.reference && (
+                  <div className="pointer-events-none absolute inset-x-4 bottom-[20%] z-20 flex justify-center">
+                    <div
+                      className={`inline-flex items-center gap-1.5 rounded-lg border bg-slate-950/80 px-2.5 py-1 text-[10px] font-semibold backdrop-blur-md ${
+                        citation.status === 'verified'
+                          ? 'border-emerald-400/60 text-emerald-300'
+                          : citation.status === 'warning'
+                            ? 'border-amber-400/60 text-amber-200'
+                            : 'border-white/25 text-slate-200'
+                      }`}
+                    >
+                      {citation.status === 'verified' && (
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      )}
+                      <span className="truncate">{citation.reference}</span>
+                    </div>
+                  </div>
+                )}
+
+              {/* Live Word-Level Kinetic Karaoke Caption Overlay in GSAP DOM mode */}
               {previewMode === 'gsap' && activeCaption && (
                 <div className="pointer-events-none absolute inset-x-4 bottom-20 z-20 flex justify-center">
-                  <div className="rounded-xl border border-emerald-400/50 bg-slate-950/85 px-3 py-1.5 text-center text-xs font-bold text-amber-300 shadow-lg backdrop-blur-md">
-                    {activeCaption.text}
+                  <div
+                    dir={activeCaption.isRtl ? 'rtl' : 'ltr'}
+                    style={
+                      activeCaption.isRtl
+                        ? { fontFamily: `'${arabicFont}', 'Amiri Quran', 'Amiri', serif` }
+                        : undefined
+                    }
+                    className={`flex max-w-[92%] flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-xl border bg-slate-950/86 px-3 py-1.5 text-center text-xs font-bold shadow-lg backdrop-blur-md ${
+                      captionStyle === 'emerald-spot'
+                        ? 'border-emerald-400/55'
+                        : captionStyle === 'editorial-bar'
+                          ? 'border-indigo-200/45'
+                          : 'border-amber-400/55'
+                    }`}
+                  >
+                    {activeCaption.words.map((word, wIdx) => {
+                      const currentSec = committedFrame / fps;
+                      const isActive =
+                        currentSec >= word.startSec && currentSec < word.endSec;
+                      const isSpoken = currentSec >= word.endSec;
+
+                      const wordClass =
+                        captionStyle === 'emerald-spot'
+                          ? isActive
+                            ? 'scale-105 rounded bg-emerald-400 px-1.5 py-0.5 text-emerald-950'
+                            : isSpoken
+                              ? 'text-white'
+                              : 'text-slate-200/60'
+                          : captionStyle === 'editorial-bar'
+                            ? isActive
+                              ? 'scale-105 border-b-2 border-amber-300 pb-0.5 text-white'
+                              : isSpoken
+                                ? 'text-slate-200'
+                                : 'text-slate-400/75'
+                            : isActive
+                              ? 'scale-105 rounded bg-amber-400/20 px-1 text-amber-300'
+                              : isSpoken
+                                ? 'text-amber-100'
+                                : 'text-slate-200/60';
+
+                      return (
+                        <span
+                          key={`${activeCaption.id}-w-${wIdx}`}
+                          dir={word.isArabic ? 'rtl' : 'ltr'}
+                          className={`inline-block transition-[transform,color] duration-150 ${
+                            word.isArabic ? 'font-arabic text-sm leading-snug' : ''
+                          } ${wordClass}`}
+                        >
+                          {word.text}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -712,36 +951,83 @@ export function SplitScreenStudio({
               )}
 
               {/* Optimistic Skeleton Loader + Live Progress Overlay during Rendering */}
-              {isRendering && (
-                <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/82 p-5 text-center backdrop-blur-md">
-                  <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-500/15 shadow-lg shadow-emerald-500/20">
-                    <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
-                  </div>
-                  <p className="text-sm font-bold text-white">
-                    Rendering Broadcast Reel...
-                  </p>
-                  <p className="mt-1 font-code text-xs font-semibold text-amber-300 tabular-nums">
-                    {renderProgress}% Complete
-                  </p>
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-400 transition-all duration-300"
-                      style={{ width: `${Math.max(4, renderProgress)}%` }}
-                    />
-                  </div>
-                  <p className="mt-2.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300">
-                    {renderStepMessage}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleCancelRender}
-                    className="mt-4 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-rose-400 hover:text-rose-300"
+              <AnimatePresence>
+                {isRendering && (
+                  <motion.div
+                    key="stage-render-curtain"
+                    initial={stageBackdropMotion.initial}
+                    animate={stageBackdropMotion.animate}
+                    exit={stageBackdropMotion.exit}
+                    className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/82 p-5 text-center backdrop-blur-md"
                   >
-                    <X className="h-3.5 w-3.5" />
-                    <span>Cancel Render</span>
+                    <motion.div
+                      initial={stageOverlayMotion.initial}
+                      animate={stageOverlayMotion.animate}
+                      exit={stageOverlayMotion.exit}
+                      className="flex w-full flex-col items-center"
+                    >
+                      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-400/40 bg-emerald-500/15 shadow-lg shadow-emerald-500/20">
+                        <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
+                      </div>
+                      <p className="text-sm font-bold text-white">
+                        Rendering Broadcast Reel...
+                      </p>
+                      <p className="mt-1 font-code text-xs font-semibold text-amber-300 tabular-nums">
+                        {renderProgress}% Complete
+                      </p>
+                      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-400 transition-all duration-300"
+                          style={{ width: `${Math.max(4, renderProgress)}%` }}
+                        />
+                      </div>
+                      <p className="mt-2.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300">
+                        {renderStepMessage}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleCancelRender}
+                        className="mt-4 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-rose-400 hover:text-rose-300"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>Cancel Render</span>
+                      </button>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Interactive Chapter Jump Strip */}
+          {stageMode === 'live' && chapterTimelineRanges.length > 1 && (
+            <div className="flex w-full max-w-[360px] flex-wrap items-center justify-center gap-1.5">
+              {chapterTimelineRanges.map((ch) => {
+                const curSec = committedFrame / fps;
+                const active = curSec >= ch.startSec && curSec <= ch.endSec;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => {
+                      const targetFrame = Math.min(
+                        totalFrames - 1,
+                        Math.round(ch.startSec * fps),
+                      );
+                      handleImperativeScrub(targetFrame);
+                      handleCommitFrame(targetFrame);
+                    }}
+                    className={`cursor-pointer rounded-md border px-2 py-1 text-[10px] font-semibold tabular-nums transition whitespace-nowrap ${
+                      active
+                        ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:border-emerald-400 dark:bg-emerald-500/15 dark:text-emerald-300'
+                        : 'border-[#E5E3DC] bg-white text-[#6B6A65] hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#21211F] dark:text-[#A1A09A]'
+                    }`}
+                  >
+                    {ch.title.split('.')[0]} · {ch.startSec}s
                   </button>
-                </div>
-              )}
+                );
+              })}
             </div>
           )}
 
@@ -763,31 +1049,42 @@ export function SplitScreenStudio({
           )}
         </div>
 
-        {/* Floating Glassmorphism Action Bar */}
-        <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-slate-700/70 bg-slate-900/80 px-3 py-2 shadow-2xl backdrop-blur-xl lg:left-[calc(33%+33%)]">
+        {/* Sticky Centered Floating Glass Action Bar */}
+        <div className="sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-[#E5E3DC] bg-white/90 px-3 py-2 shadow-lg backdrop-blur-xl dark:border-[#2F2F2C] dark:bg-[#21211F]/90">
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-slate-700"
+            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:bg-[#F3F1EC] dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
             {isPlaying ? (
               <>
-                <Pause className="h-3.5 w-3.5 text-amber-300" />
+                <Pause className="h-3.5 w-3.5 text-[#8A6A00] dark:text-amber-300" />
                 <span>Pause</span>
               </>
             ) : (
               <>
-                <Play className="h-3.5 w-3.5 text-emerald-400" />
+                <Play className="h-3.5 w-3.5 text-[#0F766E] dark:text-emerald-400" />
                 <span>Play</span>
               </>
             )}
           </button>
 
+          {onOpenAudit && (
+            <button
+              type="button"
+              onClick={onOpenAudit}
+              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#0F766E]/50 hover:bg-[#F3F1EC] dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-emerald-400" />
+              <span className="hidden sm:inline">Audit</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => void handleGenerateReel()}
             disabled={isRendering}
-            className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-amber-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 shadow-md shadow-emerald-500/20 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-xl bg-[#0F766E] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0D655E] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#10B981] dark:text-[#042F2E] dark:hover:bg-[#34D399]"
           >
             {isRendering ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -804,9 +1101,9 @@ export function SplitScreenStudio({
           <button
             type="button"
             onClick={onOpenCloudReels}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/50 hover:text-white"
+            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#0F766E]/50 hover:bg-[#F3F1EC] dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
-            <Cloud className="h-3.5 w-3.5 text-emerald-400" />
+            <Cloud className="h-3.5 w-3.5 text-[#0F766E] dark:text-emerald-400" />
             <span className="hidden sm:inline">Cloud Reels</span>
           </button>
         </div>

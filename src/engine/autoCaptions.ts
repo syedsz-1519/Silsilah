@@ -1,40 +1,148 @@
+export type KaraokeStyleId = 'karaoke-gold' | 'emerald-spot' | 'editorial-bar';
+export type CaptionSourceMode = 'script' | 'bilingual' | 'custom';
+
+export interface CaptionWord {
+  text: string;
+  startSec: number;
+  endSec: number;
+  isArabic: boolean;
+}
+
 export interface CaptionCue {
   id: number;
   startSec: number;
   endSec: number;
   text: string;
+  isRtl: boolean;
+  words: CaptionWord[];
+}
+
+export interface GenerateAutoCaptionsOptions {
+  arabicText?: string;
+  sourceMode?: CaptionSourceMode;
+  customText?: string;
+  voiceSpeed?: number;
+  uthmaniLock?: boolean;
+}
+
+const ARABIC_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
+
+function containsArabic(text: string): boolean {
+  return ARABIC_CHAR_RE.test(text);
+}
+
+function getWordSpeechWeight(word: string): number {
+  const clean = word.replace(/[^\p{L}\p{N}]/gu, '');
+  const base = Math.max(2, clean.length);
+  if (/[.!?؟۔]$/.test(word)) return base + 3.2;
+  if (/[,،؛;:]$/.test(word)) return base + 1.6;
+  return base;
 }
 
 /**
- * Lightweight client-side kinetic subtitle generator from prompt & hook text.
+ * Generates phrase-level captions enriched with syllable/character-weighted
+ * word timestamps for real-time kinetic karaoke highlighting.
  */
 export function generateAutoCaptions(
   promptText: string,
   headline: string,
   durationSec: number,
+  options: GenerateAutoCaptionsOptions = {},
 ): CaptionCue[] {
-  const source = (promptText || headline || 'Faith and technology serving humanity with ihsaan')
+  const sourceMode = options.sourceMode ?? 'script';
+  const speed = Math.max(0.7, Math.min(1.4, options.voiceSpeed ?? 1.0));
+  const arabicLine = (options.arabicText || '').trim();
+  const baseNarrative = (
+    promptText ||
+    headline ||
+    'Faith and technology serving humanity with ihsaan'
+  )
     .replace(/\s+/g, ' ')
     .trim();
-  const words = source.split(' ').filter(Boolean);
-  if (words.length === 0) return [];
 
-  const chunkSize = words.length <= 6 ? 2 : 3;
-  const chunks: string[] = [];
-  for (let i = 0; i < words.length; i += chunkSize) {
-    chunks.push(words.slice(i, i + chunkSize).join(' '));
+  const segments: string[] = [];
+  if (sourceMode === 'custom' && (options.customText || '').trim()) {
+    segments.push(
+      ...(options.customText || '')
+        .split(/\r?\n+/)
+        .map((l) => l.trim())
+        .filter(Boolean),
+    );
+  } else if (sourceMode === 'bilingual') {
+    if (arabicLine) segments.push(arabicLine);
+    if (baseNarrative) segments.push(baseNarrative);
+  } else {
+    segments.push(baseNarrative);
   }
 
-  const startOffset = 0.6;
-  const activeSpan = Math.max(2, durationSec - 1.4);
-  const slot = activeSpan / chunks.length;
+  const rawPhrases: string[][] = [];
+  for (const seg of segments) {
+    const tokens = seg.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) continue;
+    const chunkSize = tokens.length <= 6 ? 2 : containsArabic(seg) ? 3 : 3;
+    for (let i = 0; i < tokens.length; i += chunkSize) {
+      rawPhrases.push(tokens.slice(i, i + chunkSize));
+    }
+  }
 
-  return chunks.map((text, idx) => ({
-    id: idx + 1,
-    startSec: Number((startOffset + idx * slot).toFixed(2)),
-    endSec: Number((startOffset + (idx + 1) * slot).toFixed(2)),
-    text,
-  }));
+  if (rawPhrases.length === 0) return [];
+
+  const startOffset = Math.min(0.55, durationSec * 0.08);
+  const endPadding = Math.min(0.55, durationSec * 0.08);
+  const availableSpan = Math.max(1.5, durationSec - startOffset - endPadding);
+  const paceSpan = Math.min(
+    availableSpan,
+    Math.max(1.5, availableSpan / Math.sqrt(speed)),
+  );
+
+  const phraseWeights = rawPhrases.map((phraseWords) =>
+    phraseWords.reduce((sum, w) => sum + getWordSpeechWeight(w), 0),
+  );
+  const totalWeight = Math.max(
+    1,
+    phraseWeights.reduce((a, b) => a + b, 0),
+  );
+
+  let cursor = startOffset;
+  return rawPhrases.map((phraseWords, idx) => {
+    const phraseDur = (phraseWeights[idx] / totalWeight) * paceSpan;
+    const cueStart = Number(cursor.toFixed(3));
+    const cueEnd = Number((cursor + phraseDur).toFixed(3));
+    cursor += phraseDur;
+
+    const wordWeights = phraseWords.map(getWordSpeechWeight);
+    const totalWordWeight = Math.max(
+      1,
+      wordWeights.reduce((a, b) => a + b, 0),
+    );
+
+    let wordCursor = cueStart;
+    const words: CaptionWord[] = phraseWords.map((wordText, wIdx) => {
+      const wordDur = (wordWeights[wIdx] / totalWordWeight) * phraseDur;
+      const wStart = Number(wordCursor.toFixed(3));
+      const wEnd =
+        wIdx === phraseWords.length - 1
+          ? cueEnd
+          : Number((wordCursor + wordDur).toFixed(3));
+      wordCursor += wordDur;
+      return {
+        text: wordText,
+        startSec: wStart,
+        endSec: wEnd,
+        isArabic: containsArabic(wordText),
+      };
+    });
+
+    const joined = phraseWords.join(' ');
+    return {
+      id: idx + 1,
+      startSec: cueStart,
+      endSec: cueEnd,
+      text: joined,
+      isRtl: options.uthmaniLock !== false && containsArabic(joined),
+      words,
+    };
+  });
 }
 
 export function getActiveCaptionAtTime(
@@ -49,37 +157,197 @@ export function getActiveCaptionAtTime(
   return null;
 }
 
+function formatSrtTimestamp(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = Math.floor(clamped % 60);
+  const ms = Math.round((clamped - Math.floor(clamped)) * 1000);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`;
+}
+
+export function serializeCaptionsToSrt(cues: CaptionCue[]): string {
+  return cues
+    .map(
+      (cue, idx) =>
+        `${idx + 1}\n${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)}\n${cue.text}\n`,
+    )
+    .join('\n');
+}
+
 export function drawCaptionOverlayOnCanvas(
   ctx: CanvasRenderingContext2D,
-  text: string,
+  cueOrText: CaptionCue | string,
   width: number,
   height: number,
+  timeSec = 0,
+  styleId: KaraokeStyleId = 'karaoke-gold',
 ) {
-  if (!text) return;
+  const cue: CaptionCue | null =
+    typeof cueOrText === 'string'
+      ? cueOrText
+        ? {
+            id: 1,
+            startSec: 0,
+            endSec: 999,
+            text: cueOrText,
+            isRtl: containsArabic(cueOrText),
+            words: cueOrText.split(/\s+/).filter(Boolean).map((w) => ({
+              text: w,
+              startSec: 0,
+              endSec: 999,
+              isArabic: containsArabic(w),
+            })),
+          }
+        : null
+      : cueOrText;
+
+  if (!cue || cue.words.length === 0) return;
+
   const scale = width / 1080;
+  const isRtl = cue.isRtl;
+  const fontSize = Math.round((isRtl ? 44 : 38) * scale);
+  const fontFamily = isRtl
+    ? '"Amiri Quran", "Amiri", serif'
+    : '"Plus Jakarta Sans", sans-serif';
+
   ctx.save();
-  ctx.font = `700 ${Math.round(42 * scale)}px "Plus Jakarta Sans", "Inter", sans-serif`;
-  ctx.textAlign = 'center';
+  ctx.font = `700 ${fontSize}px ${fontFamily}`;
   ctx.textBaseline = 'middle';
 
-  const metrics = ctx.measureText(text);
+  const maxLineWidth = width * 0.76;
+  const spaceGap = Math.round(14 * scale);
+
+  // Measure and lay out into 1 or 2 crisp lines
+  const lines: { word: CaptionWord; width: number }[][] = [[]];
+  let currentLineWidth = 0;
+
+  for (const word of cue.words) {
+    const displayWord = word.isArabic ? `\u2067${word.text}\u2069` : word.text;
+    const wWidth = ctx.measureText(displayWord).width;
+    const lineIdx = lines.length - 1;
+    const nextWidth =
+      lines[lineIdx].length === 0
+        ? wWidth
+        : currentLineWidth + spaceGap + wWidth;
+
+    if (nextWidth > maxLineWidth && lines[lineIdx].length > 0 && lines.length < 2) {
+      lines.push([{ word, width: wWidth }]);
+      currentLineWidth = wWidth;
+    } else {
+      lines[lineIdx].push({ word, width: wWidth });
+      currentLineWidth = nextWidth;
+    }
+  }
+
+  const lineWidths = lines.map((line) =>
+    line.reduce(
+      (sum, item, idx) => sum + item.width + (idx > 0 ? spaceGap : 0),
+      0,
+    ),
+  );
+  const widestLine = Math.max(...lineWidths, 80 * scale);
+  const lineH = Math.round((isRtl ? 56 : 48) * scale);
   const padX = 28 * scale;
-  const boxW = Math.min(width * 0.82, metrics.width + padX * 2);
-  const boxH = 74 * scale;
+  const padY = 16 * scale;
+  const boxW = Math.min(width * 0.84, widestLine + padX * 2);
+  const boxH = lines.length * lineH + padY * 2;
   const bx = (width - boxW) / 2;
-  const by = height * 0.78 - boxH / 2;
+  const centerY = height * 0.775;
+  const by = centerY - boxH / 2;
   const rad = 18 * scale;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
   ctx.beginPath();
   ctx.roundRect(bx, by, boxW, boxH, rad);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+  ctx.strokeStyle =
+    styleId === 'emerald-spot'
+      ? 'rgba(52, 211, 153, 0.58)'
+      : styleId === 'editorial-bar'
+        ? 'rgba(185, 195, 255, 0.5)'
+        : 'rgba(251, 191, 36, 0.55)';
   ctx.lineWidth = Math.max(1.5, 2 * scale);
   ctx.stroke();
 
-  ctx.fillStyle = '#fbbf24';
-  ctx.fillText(text, width / 2, height * 0.78);
+  const firstLineCenterY = by + padY + lineH / 2;
+
+  lines.forEach((line, lIdx) => {
+    const totalLineW = lineWidths[lIdx];
+    const lineY = firstLineCenterY + lIdx * lineH;
+    let cursorX = isRtl
+      ? width * 0.5 + totalLineW / 2
+      : width * 0.5 - totalLineW / 2;
+
+    for (const item of line) {
+      const { word, width: wordW } = item;
+      const wordCenterX = isRtl ? cursorX - wordW / 2 : cursorX + wordW / 2;
+
+      const isActive = timeSec >= word.startSec && timeSec < word.endSec;
+      const isSpoken = timeSec >= word.endSec;
+
+      ctx.save();
+      ctx.translate(wordCenterX, lineY);
+
+      if (isActive) {
+        if (styleId === 'emerald-spot') {
+          const pillW = wordW + 14 * scale;
+          const pillH = fontSize * 1.15;
+          ctx.fillStyle = '#34d399';
+          ctx.beginPath();
+          ctx.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8 * scale);
+          ctx.fill();
+        } else if (styleId === 'karaoke-gold') {
+          const pillW = wordW + 12 * scale;
+          const pillH = fontSize * 1.12;
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
+          ctx.beginPath();
+          ctx.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8 * scale);
+          ctx.fill();
+        } else if (styleId === 'editorial-bar') {
+          ctx.fillStyle = '#f6d365';
+          ctx.fillRect(
+            -wordW / 2,
+            fontSize * 0.48,
+            wordW,
+            Math.max(2, 3.5 * scale),
+          );
+        }
+        ctx.scale(1.06, 1.06);
+      }
+
+      if (styleId === 'emerald-spot') {
+        ctx.fillStyle = isActive
+          ? '#022c22'
+          : isSpoken
+            ? '#ffffff'
+            : 'rgba(226, 232, 240, 0.58)';
+      } else if (styleId === 'editorial-bar') {
+        ctx.fillStyle = isActive
+          ? '#ffffff'
+          : isSpoken
+            ? '#e2e8f0'
+            : 'rgba(148, 163, 184, 0.65)';
+      } else {
+        ctx.fillStyle = isActive
+          ? '#fbbf24'
+          : isSpoken
+            ? '#fef3c7'
+            : 'rgba(226, 232, 240, 0.62)';
+      }
+
+      ctx.textAlign = 'center';
+      ctx.direction = word.isArabic ? 'rtl' : 'ltr';
+      const label = word.isArabic ? `\u2067${word.text}\u2069` : word.text;
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+
+      cursorX = isRtl
+        ? cursorX - (wordW + spaceGap)
+        : cursorX + (wordW + spaceGap);
+    }
+  });
+
   ctx.restore();
 }
