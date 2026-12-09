@@ -1,4 +1,7 @@
+import type { ProjectDocument } from '../types/animator';
+
 export type KaraokeStyleId = 'karaoke-gold' | 'emerald-spot' | 'editorial-bar';
+export type KaraokeTypographyId = 'bold-sans' | 'editorial-serif' | 'studio-mono';
 export type CaptionSourceMode = 'script' | 'bilingual' | 'custom';
 
 export interface CaptionWord {
@@ -23,6 +26,7 @@ export interface GenerateAutoCaptionsOptions {
   customText?: string;
   voiceSpeed?: number;
   uthmaniLock?: boolean;
+  timingOffsetSec?: number;
 }
 
 const ARABIC_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
@@ -39,9 +43,46 @@ function getWordSpeechWeight(word: string): number {
   return base;
 }
 
+function applyTimingOffsetToCues(
+  cues: CaptionCue[],
+  offsetSec: number,
+  maxDurationSec: number,
+): CaptionCue[] {
+  const clampedOffset = Math.max(
+    -2.0,
+    Math.min(2.0, Number.isFinite(offsetSec) ? offsetSec : 0),
+  );
+  if (Math.abs(clampedOffset) < 0.001) return cues;
+  const ceiling = Math.max(1, maxDurationSec + 2.0);
+
+  return cues
+    .map((cue) => {
+      const startSec = Number(
+        Math.max(0, Math.min(ceiling - 0.1, cue.startSec + clampedOffset)).toFixed(3),
+      );
+      const endSec = Number(
+        Math.max(startSec + 0.12, Math.min(ceiling, cue.endSec + clampedOffset)).toFixed(3),
+      );
+      const words: CaptionWord[] = cue.words.map((w, idx) => {
+        const wStart = Number(
+          Math.max(startSec, Math.min(endSec - 0.04, w.startSec + clampedOffset)).toFixed(3),
+        );
+        const wEnd =
+          idx === cue.words.length - 1
+            ? endSec
+            : Number(
+                Math.max(wStart + 0.03, Math.min(endSec, w.endSec + clampedOffset)).toFixed(3),
+              );
+        return { ...w, startSec: wStart, endSec: wEnd };
+      });
+      return { ...cue, startSec, endSec, words };
+    })
+    .filter((cue) => cue.endSec > cue.startSec);
+}
+
 /**
  * Generates phrase-level captions enriched with syllable/character-weighted
- * word timestamps for real-time kinetic karaoke highlighting.
+ * word timestamps and optional timing offset for real-time kinetic karaoke highlighting.
  */
 export function generateAutoCaptions(
   promptText: string,
@@ -104,7 +145,7 @@ export function generateAutoCaptions(
   );
 
   let cursor = startOffset;
-  return rawPhrases.map((phraseWords, idx) => {
+  const cues: CaptionCue[] = rawPhrases.map((phraseWords, idx) => {
     const phraseDur = (phraseWeights[idx] / totalWeight) * paceSpan;
     const cueStart = Number(cursor.toFixed(3));
     const cueEnd = Number((cursor + phraseDur).toFixed(3));
@@ -143,6 +184,89 @@ export function generateAutoCaptions(
       words,
     };
   });
+
+  return applyTimingOffsetToCues(
+    cues,
+    options.timingOffsetSec ?? 0,
+    durationSec,
+  );
+}
+
+/**
+ * Fallback SRT extractor from Storyboard project scenes when no active
+ * karaoke script cues are present.
+ */
+export function extractCaptionsFromProjectScenes(
+  project: ProjectDocument,
+  timingOffsetSec = 0,
+): CaptionCue[] {
+  const cues: CaptionCue[] = [];
+  let sceneCursor = 0;
+  let totalDur = 0;
+  let cueId = 1;
+
+  for (const scene of project.scenes) {
+    const dur = Math.max(0.5, scene.durationSec);
+    totalDur += dur;
+
+    const textItems = scene.layers
+      .filter(
+        (l) =>
+          l.visible &&
+          (l.type === 'text' ||
+            l.type === 'arabic' ||
+            l.type === 'card' ||
+            l.type === 'cta') &&
+          Boolean((l.content || l.subContent || '').trim()),
+      )
+      .map((l) => ({
+        text: `${l.content}${l.subContent ? ` — ${l.subContent}` : ''}`
+          .replace(/\s+/g, ' ')
+          .trim(),
+        isRtl: Boolean(l.rtl) || containsArabic(l.content),
+      }))
+      .filter((item) => item.text.length > 0);
+
+    if (textItems.length > 0) {
+      const sliceDur = dur / textItems.length;
+      textItems.forEach((item, idx) => {
+        const startSec = Number((sceneCursor + idx * sliceDur).toFixed(3));
+        const endSec = Number((sceneCursor + (idx + 1) * sliceDur).toFixed(3));
+        const tokens = item.text.split(/\s+/).filter(Boolean);
+        const wordWeights = tokens.map(getWordSpeechWeight);
+        const totalW = Math.max(1, wordWeights.reduce((a, b) => a + b, 0));
+        let wCursor = startSec;
+        const words: CaptionWord[] = tokens.map((wText, wIdx) => {
+          const wDur = (wordWeights[wIdx] / totalW) * sliceDur;
+          const wStart = Number(wCursor.toFixed(3));
+          const wEnd =
+            wIdx === tokens.length - 1
+              ? endSec
+              : Number((wCursor + wDur).toFixed(3));
+          wCursor += wDur;
+          return {
+            text: wText,
+            startSec: wStart,
+            endSec: wEnd,
+            isArabic: containsArabic(wText),
+          };
+        });
+        cues.push({
+          id: cueId,
+          startSec,
+          endSec,
+          text: item.text,
+          isRtl: item.isRtl,
+          words,
+        });
+        cueId += 1;
+      });
+    }
+
+    sceneCursor += dur;
+  }
+
+  return applyTimingOffsetToCues(cues, timingOffsetSec, Math.max(1, totalDur));
 }
 
 export function getActiveCaptionAtTime(
@@ -182,6 +306,7 @@ export function drawCaptionOverlayOnCanvas(
   height: number,
   timeSec = 0,
   styleId: KaraokeStyleId = 'karaoke-gold',
+  typographyId: KaraokeTypographyId = 'bold-sans',
 ) {
   const cue: CaptionCue | null =
     typeof cueOrText === 'string'
@@ -206,17 +331,32 @@ export function drawCaptionOverlayOnCanvas(
 
   const scale = width / 1080;
   const isRtl = cue.isRtl;
-  const fontSize = Math.round((isRtl ? 44 : 38) * scale);
-  const fontFamily = isRtl
+
+  let fontSize = Math.round((isRtl ? 44 : 38) * scale);
+  let fontFamily = isRtl
     ? '"Amiri Quran", "Amiri", serif'
     : '"Plus Jakarta Sans", sans-serif';
+
+  if (typographyId === 'editorial-serif') {
+    fontSize = Math.round((isRtl ? 46 : 40) * scale);
+    fontFamily = isRtl
+      ? '"Amiri Quran", "Amiri", serif'
+      : '"Playfair Display", Georgia, serif';
+  } else if (typographyId === 'studio-mono') {
+    fontSize = Math.round((isRtl ? 42 : 34) * scale);
+    fontFamily = isRtl
+      ? '"Amiri Quran", "Amiri", serif'
+      : '"JetBrains Mono", monospace';
+  }
 
   ctx.save();
   ctx.font = `700 ${fontSize}px ${fontFamily}`;
   ctx.textBaseline = 'middle';
 
   const maxLineWidth = width * 0.76;
-  const spaceGap = Math.round(14 * scale);
+  const spaceGap = Math.round(
+    (typographyId === 'studio-mono' ? 12 : 14) * scale,
+  );
 
   // Measure and lay out into 1 or 2 crisp lines
   const lines: { word: CaptionWord; width: number }[][] = [[]];
@@ -247,7 +387,9 @@ export function drawCaptionOverlayOnCanvas(
     ),
   );
   const widestLine = Math.max(...lineWidths, 80 * scale);
-  const lineH = Math.round((isRtl ? 56 : 48) * scale);
+  const lineH = Math.round(
+    (isRtl ? 56 : typographyId === 'editorial-serif' ? 50 : 48) * scale,
+  );
   const padX = 28 * scale;
   const padY = 16 * scale;
   const boxW = Math.min(width * 0.84, widestLine + padX * 2);
@@ -255,7 +397,7 @@ export function drawCaptionOverlayOnCanvas(
   const bx = (width - boxW) / 2;
   const centerY = height * 0.775;
   const by = centerY - boxH / 2;
-  const rad = 18 * scale;
+  const rad = (typographyId === 'studio-mono' ? 12 : 18) * scale;
 
   ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
   ctx.beginPath();

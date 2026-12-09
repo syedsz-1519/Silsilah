@@ -1,9 +1,24 @@
 import type { User } from 'firebase/auth';
-import { BookmarkPlus, Check, Loader2, Trash2, X } from 'lucide-react';
+import {
+  BookmarkPlus,
+  Check,
+  Download,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VideoPlayer } from './VideoPlayer';
 import { EXPORT_QUALITY_PRESETS } from '../data/themesAndAssets';
+import {
+  extractCaptionsFromProjectScenes,
+  generateAutoCaptions,
+  serializeCaptionsToSrt,
+  type CaptionCue,
+} from '../engine/autoCaptions';
 import { getTotalDuration, renderProjectFrame } from '../engine/canvasRenderer';
 import { runProjectExport } from '../engine/videoExporter';
 import {
@@ -12,6 +27,7 @@ import {
   saveCloudExportPreset,
 } from '../lib/firestoreReels';
 import { getBackdropMotion, getModalPanelMotion } from '../lib/motionPresets';
+import { useReelStore } from '../store/useReelStore';
 import type {
   CreatorExportPreset,
   ExportConfig,
@@ -134,9 +150,38 @@ export function ExportStudioModal({
     estimatedEncodingSec: 3,
   });
 
+  const autoCaptionsEnabled = useReelStore((s) => s.autoCaptionsEnabled);
+  const broadcastCaptionsEnabled = useReelStore(
+    (s) => s.broadcastCaptionsEnabled,
+  );
+  const broadcastCaptionLines = useReelStore((s) => s.broadcastCaptionLines);
+  const customCaptionText = useReelStore((s) => s.customCaptionText);
+  const captionSourceMode = useReelStore((s) => s.captionSourceMode);
+  const prompt = useReelStore((s) => s.prompt);
+  const headline = useReelStore((s) => s.headline);
+  const arabicText = useReelStore((s) => s.arabicText);
+  const voiceSpeed = useReelStore((s) => s.voiceSpeed);
+  const uthmaniLock = useReelStore((s) => s.uthmaniLock);
+  const captionTimingOffsetSec = useReelStore((s) => s.captionTimingOffsetSec);
+
+  const totalDuration = Math.max(1, getTotalDuration(project));
+  const [coverTimeSec, setCoverTimeSec] = useState<number>(() =>
+    Number(Math.min(totalDuration, Math.max(0, totalDuration * 0.25)).toFixed(2)),
+  );
+  const [isExportingCover, setIsExportingCover] = useState<boolean>(false);
+  const [srtSourceMode, setSrtSourceMode] = useState<'auto' | 'scenes'>('auto');
+  const [assetNotice, setAssetNotice] = useState<string>('');
+  const coverCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
   useEffect(() => {
     setShowWatermark(project.watermark.enabled);
   }, [project.watermark.enabled]);
+
+  useEffect(() => {
+    setCoverTimeSec((prev) =>
+      Number(Math.min(totalDuration, Math.max(0, prev)).toFixed(2)),
+    );
+  }, [totalDuration]);
 
   useEffect(() => {
     if (!isOpen || !firebaseUser?.uid) return undefined;
@@ -167,11 +212,221 @@ export function ExportStudioModal({
   const backdropMotion = getBackdropMotion(prefersReducedMotion);
   const panelMotion = getModalPanelMotion(prefersReducedMotion);
 
-  const totalDuration = Math.max(1, getTotalDuration(project));
   const preset = EXPORT_QUALITY_PRESETS[quality];
   const isProRes = format === 'mov' || quality === 'prores4k';
   const isBusy =
     progress.status === 'rendering' || progress.status === 'encoding';
+
+  const effectiveCoverProject = useMemo<ProjectDocument>(
+    () => ({
+      ...project,
+      watermark: {
+        ...project.watermark,
+        enabled: showWatermark,
+        text: project.watermark.text || project.handleText || '@deen.and.tech',
+      },
+    }),
+    [project, showWatermark],
+  );
+
+  // Render live 9:16 miniature cover thumbnail at coverTimeSec
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    const drawThumb = () => {
+      if (cancelled) return;
+      const canvas = coverCanvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const clampedTime = Math.min(totalDuration, Math.max(0, coverTimeSec));
+      renderProjectFrame(ctx, effectiveCoverProject, clampedTime, 162, 288, {
+        isExport: true,
+        imageCache,
+      });
+    };
+    const rafId = requestAnimationFrame(drawThumb);
+    void document.fonts?.ready.then(drawThumb).catch(() => undefined);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [coverTimeSec, effectiveCoverProject, imageCache, isOpen, totalDuration]);
+
+  const exportSrtResult = useMemo<{
+    cues: CaptionCue[];
+    sourceLabel: string;
+    hasSceneFallback: boolean;
+  }>(() => {
+    const sceneFallbackCues = extractCaptionsFromProjectScenes(
+      project,
+      captionTimingOffsetSec,
+    );
+    const hasSceneFallback = sceneFallbackCues.length > 0;
+
+    if (srtSourceMode === 'scenes' && hasSceneFallback) {
+      return {
+        cues: sceneFallbackCues,
+        sourceLabel: 'Scene Text Fallback',
+        hasSceneFallback,
+      };
+    }
+
+    const customLines = broadcastCaptionLines.trim();
+    if (broadcastCaptionsEnabled && customLines) {
+      const cues = generateAutoCaptions(customLines, headline, totalDuration, {
+        sourceMode: 'custom',
+        customText: customLines,
+        arabicText,
+        uthmaniLock,
+        timingOffsetSec: captionTimingOffsetSec,
+      });
+      if (cues.length > 0) {
+        return {
+          cues,
+          sourceLabel: 'Word-Level Karaoke Cues',
+          hasSceneFallback,
+        };
+      }
+    }
+
+    if (
+      autoCaptionsEnabled &&
+      (customCaptionText.trim() || prompt.trim() || headline.trim())
+    ) {
+      const cues = generateAutoCaptions(prompt, headline, totalDuration, {
+        sourceMode: captionSourceMode,
+        customText: customCaptionText,
+        arabicText,
+        voiceSpeed,
+        uthmaniLock,
+        timingOffsetSec: captionTimingOffsetSec,
+      });
+      if (cues.length > 0) {
+        return {
+          cues,
+          sourceLabel: 'Word-Level Karaoke Cues',
+          hasSceneFallback,
+        };
+      }
+    }
+
+    if (hasSceneFallback) {
+      return {
+        cues: sceneFallbackCues,
+        sourceLabel: 'Scene Text Fallback',
+        hasSceneFallback,
+      };
+    }
+
+    return {
+      cues: generateAutoCaptions(
+        headline || project.name,
+        project.name,
+        totalDuration,
+        {
+          arabicText,
+          uthmaniLock,
+          timingOffsetSec: captionTimingOffsetSec,
+        },
+      ),
+      sourceLabel: 'Scene Text Fallback',
+      hasSceneFallback,
+    };
+  }, [
+    arabicText,
+    autoCaptionsEnabled,
+    broadcastCaptionLines,
+    broadcastCaptionsEnabled,
+    captionSourceMode,
+    captionTimingOffsetSec,
+    customCaptionText,
+    headline,
+    project,
+    prompt,
+    srtSourceMode,
+    totalDuration,
+    uthmaniLock,
+    voiceSpeed,
+  ]);
+
+  const handleDownloadCoverPng = async () => {
+    if (isExportingCover || isBusy) return;
+    setIsExportingCover(true);
+    try {
+      await document.fonts?.ready.catch(() => undefined);
+      const canvas = document.createElement('canvas');
+      canvas.width = preset.width;
+      canvas.height = preset.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D unavailable.');
+
+      const clampedTime = Math.min(totalDuration, Math.max(0, coverTimeSec));
+      renderProjectFrame(
+        ctx,
+        effectiveCoverProject,
+        clampedTime,
+        preset.width,
+        preset.height,
+        {
+          isExport: true,
+          imageCache,
+        },
+      );
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png'),
+      );
+      if (!blob) throw new Error('PNG serialization failed.');
+
+      const safeName =
+        project.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || 'silsilah-reel';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName}-cover-${preset.width}x${preset.height}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setAssetNotice(
+        `Exported ${preset.width}×${preset.height} cover PNG @ ${clampedTime.toFixed(2)}s`,
+      );
+    } catch (err) {
+      setAssetNotice(
+        err instanceof Error ? err.message : 'Cover PNG export failed.',
+      );
+    } finally {
+      setIsExportingCover(false);
+    }
+  };
+
+  const handleDownloadSrt = () => {
+    if (exportSrtResult.cues.length === 0) return;
+    const srtContent = serializeCaptionsToSrt(exportSrtResult.cues);
+    const blob = new Blob([srtContent], {
+      type: 'application/x-subrip;charset=utf-8',
+    });
+    const safeName =
+      project.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'silsilah-reel';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeName}-subtitles.srt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setAssetNotice(
+      `Downloaded ${exportSrtResult.cues.length} .srt cues (${exportSrtResult.sourceLabel})`,
+    );
+  };
 
   const computeEtaString = useCallback(
     (state: ExportProgressState): string => {
@@ -935,6 +1190,141 @@ export function ExportStudioModal({
                 })}
               </div>
             )}
+          </div>
+
+          {/* 9:16 Cover Frame PNG Generator & SRT Subtitles Export */}
+          <div className="space-y-3 rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-3.5 dark:border-[#444653] dark:bg-[#121319]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
+                Cover Frame (9:16 PNG) &amp; Subtitles (.srt)
+              </span>
+              <span className="font-code text-[11px] tabular-nums text-[#006D37] dark:text-[#61DE8A]">
+                {assetNotice || `${preset.width}×${preset.height} · SRT ready`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr] sm:items-center">
+              {/* Live 9:16 Cover Miniature Preview */}
+              <div className="mx-auto flex flex-col items-center gap-1 sm:mx-0">
+                <div className="relative h-[192px] w-[108px] overflow-hidden rounded-lg border border-[#C5C5D5] bg-[#09090B] shadow-md dark:border-[#444653]">
+                  <canvas
+                    ref={coverCanvasRef}
+                    width={162}
+                    height={288}
+                    aria-label="9:16 cover frame preview"
+                    className="block h-full w-full object-cover"
+                  />
+                </div>
+                <span className="font-code text-[10px] tabular-nums text-[#444653] dark:text-[#C5C5D5]">
+                  {coverTimeSec.toFixed(2)}s / {totalDuration.toFixed(1)}s
+                </span>
+              </div>
+
+              {/* Cover Timestamp Scrubber + PNG & SRT Exports */}
+              <div className="flex flex-col gap-3">
+                <div className="space-y-1.5 rounded-lg border border-[#C5C5D5] bg-[#FBF8FF] p-2.5 dark:border-[#444653] dark:bg-[#1E1F26]">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
+                      Cover Timestamp Scrubber
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { label: 'Start', t: 0 },
+                          { label: 'Mid', t: totalDuration * 0.5 },
+                          {
+                            label: 'End',
+                            t: Math.max(0, totalDuration - 0.1),
+                          },
+                        ] as const
+                      ).map((jump) => (
+                        <button
+                          key={jump.label}
+                          type="button"
+                          disabled={isBusy || isExportingCover}
+                          onClick={() =>
+                            setCoverTimeSec(Number(jump.t.toFixed(2)))
+                          }
+                          className="cursor-pointer rounded border border-[#C5C5D5] bg-[#EEEDF6] px-1.5 py-0.5 font-code text-[10px] font-medium text-[#444653] transition hover:border-[#3953BD] hover:text-[#3953BD] disabled:opacity-50 dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5] dark:hover:border-[#B9C3FF] dark:hover:text-[#B9C3FF]"
+                        >
+                          {jump.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={totalDuration}
+                    step={0.05}
+                    disabled={isBusy || isExportingCover}
+                    aria-label="9:16 cover frame timestamp"
+                    value={coverTimeSec}
+                    onChange={(e) => setCoverTimeSec(Number(e.target.value))}
+                    className="w-full cursor-pointer accent-[#3953BD] dark:accent-[#B9C3FF]"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="font-code text-[10px] tabular-nums text-[#444653] dark:text-[#C5C5D5]">
+                      Matches profile · {preset.width}×{preset.height} PNG
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isBusy || isExportingCover}
+                      onClick={() => void handleDownloadCoverPng()}
+                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#3953BD] bg-[#3953BD]/10 px-3 py-1 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/20 whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#B9C3FF] dark:bg-[#B9C3FF]/10 dark:text-[#B9C3FF] dark:hover:bg-[#B9C3FF]/20"
+                    >
+                      {isExportingCover ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ImageIcon className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        Export {preset.width}×{preset.height} Cover PNG
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* SRT Subtitles Export */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C5C5D5] bg-[#FBF8FF] p-2.5 dark:border-[#444653] dark:bg-[#1E1F26]">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-[#006D37] dark:text-[#61DE8A]" />
+                      <span>SRT Subtitles Sidecar</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-code text-[10px] tabular-nums text-[#444653] dark:text-[#C5C5D5]">
+                      <span>{exportSrtResult.cues.length} cues</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{exportSrtResult.sourceLabel}</span>
+                      {exportSrtResult.hasSceneFallback && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSrtSourceMode((m) =>
+                              m === 'auto' ? 'scenes' : 'auto',
+                            )
+                          }
+                          className="cursor-pointer font-sans font-semibold text-[#3953BD] hover:underline dark:text-[#B9C3FF]"
+                        >
+                          {srtSourceMode === 'auto'
+                            ? 'Use Scene Text'
+                            : 'Use Karaoke Cues'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isBusy || exportSrtResult.cues.length === 0}
+                    onClick={handleDownloadSrt}
+                    className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#006D37] bg-[#006D37]/10 px-3 py-1 text-xs font-semibold text-[#006D37] transition hover:bg-[#006D37]/20 whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#61DE8A] dark:bg-[#61DE8A]/10 dark:text-[#61DE8A] dark:hover:bg-[#61DE8A]/20"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export .srt</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Render Progress & 9:16 VideoPlayer Output */}

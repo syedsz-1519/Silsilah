@@ -1,8 +1,11 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
+  FileText,
   Loader2,
   Play,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
   Upload,
@@ -37,6 +40,12 @@ import {
   type AudioEnvelopeData,
   type WaveformStyleId,
 } from '../engine/audioWaveform';
+import {
+  generateAutoCaptions,
+  serializeCaptionsToSrt,
+  type KaraokeStyleId,
+  type KaraokeTypographyId,
+} from '../engine/autoCaptions';
 import { useReelStore } from '../store/useReelStore';
 import {
   NINE_STEP_PIPELINE_LABELS,
@@ -140,6 +149,14 @@ export function BroadcastStudioWorkspace({
   const waveformConfig = useReelStore((s) => s.waveformConfig);
   const setWaveformConfig = useReelStore((s) => s.setWaveformConfig);
   const voiceoverDataUrl = useReelStore((s) => s.voiceoverDataUrl);
+  const broadcastCaptionsEnabled = useReelStore(
+    (s) => s.broadcastCaptionsEnabled,
+  );
+  const captionStyle = useReelStore((s) => s.captionStyle);
+  const captionTypographyId = useReelStore((s) => s.captionTypographyId);
+  const captionTimingOffsetSec = useReelStore((s) => s.captionTimingOffsetSec);
+  const broadcastCaptionLines = useReelStore((s) => s.broadcastCaptionLines);
+  const patchConfig = useReelStore((s) => s.patchConfig);
   const addToast = useReelStore((s) => s.addToast);
   const [localAudioTrack, setLocalAudioTrack] = useState<AudioTrackConfig | null>(
     null,
@@ -268,6 +285,93 @@ export function BroadcastStudioWorkspace({
 
   const parsedScript = useMemo(() => parseGSAPScript(gsapSource), [gsapSource]);
 
+  const broadcastCaptions = useMemo(() => {
+    if (!broadcastCaptionsEnabled) return [];
+    const customLines = broadcastCaptionLines.trim();
+    const uthmaniLock = data.uthmaniLock !== false;
+    if (customLines) {
+      return generateAutoCaptions(customLines, data.headline, durationSec, {
+        sourceMode: 'custom',
+        customText: customLines,
+        arabicText: data.arabicText,
+        uthmaniLock,
+        timingOffsetSec: captionTimingOffsetSec,
+      });
+    }
+    const scriptNarration = [data.promptText, data.headline, data.subtitle]
+      .map((part) => (part || '').trim())
+      .filter(Boolean)
+      .join(' · ');
+    return generateAutoCaptions(scriptNarration, data.headline, durationSec, {
+      sourceMode: data.arabicText?.trim() ? 'bilingual' : 'script',
+      arabicText: data.arabicText,
+      uthmaniLock,
+      timingOffsetSec: captionTimingOffsetSec,
+    });
+  }, [
+    broadcastCaptionLines,
+    broadcastCaptionsEnabled,
+    captionTimingOffsetSec,
+    data.arabicText,
+    data.headline,
+    data.promptText,
+    data.subtitle,
+    data.uthmaniLock,
+    durationSec,
+  ]);
+
+  const handleFillCaptionsFromScript = () => {
+    const lines = [
+      data.arabicText?.trim(),
+      (data.promptText || data.headline || '').trim(),
+      data.subtitle?.trim(),
+    ].filter((line): line is string => Boolean(line));
+    patchConfig({
+      broadcastCaptionsEnabled: true,
+      broadcastCaptionLines: lines.join('\n'),
+    });
+  };
+
+  const handleDownloadBroadcastSrt = () => {
+    const cuesToExport =
+      broadcastCaptions.length > 0
+        ? broadcastCaptions
+        : generateAutoCaptions(
+            [data.promptText, data.headline, data.subtitle]
+              .filter(Boolean)
+              .join(' · '),
+            data.headline,
+            durationSec,
+            {
+              sourceMode: data.arabicText?.trim() ? 'bilingual' : 'script',
+              arabicText: data.arabicText,
+              uthmaniLock: data.uthmaniLock !== false,
+              timingOffsetSec: captionTimingOffsetSec,
+            },
+          );
+    if (cuesToExport.length === 0) return;
+    const srtContent = serializeCaptionsToSrt(cuesToExport);
+    const blob = new Blob([srtContent], { type: 'application/x-subrip;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const slug =
+      (preset.name || 'broadcast-reel')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'broadcast-reel';
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}-captions.srt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    addToast({
+      kind: 'success',
+      title: 'SRT Subtitles Exported',
+      message: `Downloaded ${cuesToExport.length} timed karaoke cues.`,
+    });
+  };
+
   const scrubberKeyframes = useMemo<ScrubberKeyframe[]>(() => {
     const maxF = Math.max(1, totalFrames - 1);
     return parsedScript.steps.map((s) => {
@@ -317,6 +421,9 @@ export function BroadcastStudioWorkspace({
           watermarkText,
           waveform: waveformConfig,
           audioEnvelope,
+          captions: broadcastCaptions,
+          captionStyle,
+          captionTypographyId,
         },
         timeSec,
         targetW,
@@ -325,7 +432,10 @@ export function BroadcastStudioWorkspace({
     },
     [
       audioEnvelope,
+      broadcastCaptions,
       cameraFX,
+      captionStyle,
+      captionTypographyId,
       crf,
       data,
       durationSec,
@@ -555,6 +665,9 @@ export function BroadcastStudioWorkspace({
           watermarkText,
           waveform: waveformConfig,
           audioEnvelope,
+          captions: broadcastCaptions,
+          captionStyle,
+          captionTypographyId,
           ...( !localAudioTrack && !audioTrack && voiceoverDataUrl
             ? {
                 audioMix: {
@@ -1041,6 +1154,9 @@ export function BroadcastStudioWorkspace({
                 initialSeekSec={gsapMountSeekSec}
                 waveform={waveformConfig}
                 audioEnvelope={audioEnvelope}
+                captions={broadcastCaptions}
+                captionStyle={captionStyle}
+                captionTypographyId={captionTypographyId}
               />
             )}
 
@@ -1341,6 +1457,244 @@ export function BroadcastStudioWorkspace({
                   className="w-full cursor-pointer accent-[#3953BD] dark:accent-[#B9C3FF]"
                 />
               </div>
+            </div>
+          )}
+        </article>
+
+        {/* KINETIC KARAOKE CAPTIONS EDITOR */}
+        <article className="flex flex-col gap-2.5 rounded-lg border border-[#C5C5D5] bg-[#EEEDF6] p-3.5 dark:border-[#444653] dark:bg-[#1E1F26]">
+          <header className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
+                Kinetic Karaoke Captions
+              </h2>
+              <p className="mt-0.5 truncate font-code text-[11px] tabular-nums text-[#444653] dark:text-[#C5C5D5]">
+                {broadcastCaptions.length} cues · {captionTimingOffsetSec >= 0 ? '+' : ''}
+                {captionTimingOffsetSec.toFixed(2)}s offset
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={broadcastCaptionsEnabled}
+              disabled={isRendering}
+              onClick={() =>
+                patchConfig({ broadcastCaptionsEnabled: !broadcastCaptionsEnabled })
+              }
+              className={`min-h-[30px] shrink-0 cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-semibold transition whitespace-nowrap ${
+                broadcastCaptionsEnabled
+                  ? 'border-[#006D37] bg-[#006D37]/15 text-[#006D37] dark:border-[#61DE8A] dark:bg-[#61DE8A]/15 dark:text-[#61DE8A]'
+                  : 'border-[#C5C5D5] bg-[#FBF8FF] text-[#444653] dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5]'
+              }`}
+            >
+              {broadcastCaptionsEnabled ? 'Layer On' : 'Layer Off'}
+            </button>
+          </header>
+
+          {broadcastCaptionsEnabled && (
+            <div className="space-y-3 border-t border-[#C5C5D5]/70 pt-2.5 dark:border-[#444653]/70">
+              {/* Highlight Style */}
+              <div className="space-y-1">
+                <span className="block text-[11px] font-medium text-[#444653] dark:text-[#C5C5D5]">
+                  Karaoke Highlight Style
+                </span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'karaoke-gold', label: 'Gold Glow' },
+                      { id: 'emerald-spot', label: 'Emerald Spot' },
+                      { id: 'editorial-bar', label: 'Editorial Bar' },
+                    ] as { id: KaraokeStyleId; label: string }[]
+                  ).map((opt) => {
+                    const active = captionStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isRendering}
+                        onClick={() => patchConfig({ captionStyle: opt.id })}
+                        className={`min-h-[30px] cursor-pointer rounded-md border px-1.5 py-1 text-[10px] font-semibold tracking-tight whitespace-nowrap shrink-0 transition ${
+                          active
+                            ? 'border-[#3953BD] bg-[#3953BD]/15 text-[#3953BD] dark:border-[#B9C3FF] dark:bg-[#B9C3FF]/15 dark:text-[#B9C3FF]'
+                            : 'border-[#C5C5D5] bg-[#FBF8FF] text-[#444653] hover:text-[#1A1B22] dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5] dark:hover:text-[#E3E1EB]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Typography Preset */}
+              <div className="space-y-1">
+                <span className="block text-[11px] font-medium text-[#444653] dark:text-[#C5C5D5]">
+                  Typography Preset
+                </span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'bold-sans', label: 'Bold Sans' },
+                      { id: 'editorial-serif', label: 'Editorial Serif' },
+                      { id: 'studio-mono', label: 'Studio Mono' },
+                    ] as { id: KaraokeTypographyId; label: string }[]
+                  ).map((opt) => {
+                    const active = captionTypographyId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isRendering}
+                        onClick={() => patchConfig({ captionTypographyId: opt.id })}
+                        className={`min-h-[30px] cursor-pointer rounded-md border px-1.5 py-1 text-[10px] font-semibold tracking-tight whitespace-nowrap shrink-0 transition ${
+                          active
+                            ? 'border-[#3953BD] bg-[#3953BD]/15 text-[#3953BD] dark:border-[#B9C3FF] dark:bg-[#B9C3FF]/15 dark:text-[#B9C3FF]'
+                            : 'border-[#C5C5D5] bg-[#FBF8FF] text-[#444653] hover:text-[#1A1B22] dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5] dark:hover:text-[#E3E1EB]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Timing Offset Slider */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-[#444653] dark:text-[#C5C5D5]">
+                    Timing Offset (-2.0s to +2.0s)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-code font-semibold tabular-nums text-[#3953BD] dark:text-[#B9C3FF]">
+                      {captionTimingOffsetSec >= 0 ? '+' : ''}
+                      {captionTimingOffsetSec.toFixed(2)}s
+                    </span>
+                    {Math.abs(captionTimingOffsetSec) >= 0.01 && (
+                      <button
+                        type="button"
+                        disabled={isRendering}
+                        onClick={() => patchConfig({ captionTimingOffsetSec: 0 })}
+                        aria-label="Reset caption timing offset"
+                        title="Reset offset to 0.00s"
+                        className="inline-flex cursor-pointer items-center gap-0.5 rounded border border-[#C5C5D5] bg-[#FBF8FF] px-1.5 py-0.5 text-[10px] font-medium text-[#444653] hover:text-[#1A1B22] dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5] dark:hover:text-[#E3E1EB]"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={-2}
+                  max={2}
+                  step={0.05}
+                  disabled={isRendering}
+                  aria-label="Kinetic karaoke caption timing offset"
+                  value={captionTimingOffsetSec}
+                  onChange={(e) =>
+                    patchConfig({ captionTimingOffsetSec: Number(e.target.value) })
+                  }
+                  className="w-full cursor-pointer accent-[#3953BD] dark:accent-[#B9C3FF]"
+                />
+              </div>
+
+              {/* Editable Cue Lines */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-[#444653] dark:text-[#C5C5D5]">
+                    Editable Cue Lines
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isRendering}
+                      onClick={handleFillCaptionsFromScript}
+                      className="cursor-pointer font-semibold text-[#3953BD] hover:underline whitespace-nowrap dark:text-[#B9C3FF]"
+                    >
+                      Fill from Script
+                    </button>
+                    {broadcastCaptionLines.trim().length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isRendering}
+                        onClick={() => patchConfig({ broadcastCaptionLines: '' })}
+                        className="cursor-pointer font-medium text-[#444653] hover:text-[#BA1A1A] whitespace-nowrap dark:text-[#C5C5D5] dark:hover:text-[#FFB4AB]"
+                      >
+                        Auto
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <textarea
+                  rows={3}
+                  disabled={isRendering}
+                  value={broadcastCaptionLines}
+                  onChange={(e) =>
+                    patchConfig({ broadcastCaptionLines: e.target.value })
+                  }
+                  aria-label="Editable karaoke caption cue lines"
+                  placeholder="Leave blank to auto-sync from stage script, or enter one caption cue per line..."
+                  className="w-full rounded-md border border-[#C5C5D5] bg-[#FBF8FF] p-2 text-xs leading-relaxed text-[#1A1B22] placeholder:text-[#444653]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3953BD] dark:border-[#444653] dark:bg-[#121319] dark:text-[#E3E1EB] dark:placeholder:text-[#C5C5D5]/60 dark:focus-visible:ring-[#B9C3FF]"
+                />
+              </div>
+
+              {/* Clickable Timed Cue Strip + Quick SRT Download */}
+              {broadcastCaptions.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[#444653] dark:text-[#C5C5D5]">
+                      Timed Cues (Click to Seek)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDownloadBroadcastSrt}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#C5C5D5] bg-[#FBF8FF] px-2 py-0.5 text-[10px] font-semibold text-[#006D37] transition hover:border-[#006D37] whitespace-nowrap shrink-0 dark:border-[#444653] dark:bg-[#121319] dark:text-[#61DE8A] dark:hover:border-[#61DE8A]"
+                    >
+                      <Download className="h-2.5 w-2.5" />
+                      <span>Export .srt</span>
+                    </button>
+                  </div>
+                  <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                    {broadcastCaptions.map((cue) => (
+                      <button
+                        key={cue.id}
+                        type="button"
+                        onClick={() => {
+                          const targetFrame = Math.max(
+                            0,
+                            Math.min(totalFrames - 1, Math.round(cue.startSec * fps)),
+                          );
+                          scrubberRef.current?.syncFrame(targetFrame);
+                          handleCommitFrame(targetFrame);
+                        }}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded border border-[#C5C5D5] bg-[#FBF8FF] px-2 py-1 text-left transition hover:border-[#3953BD] dark:border-[#444653] dark:bg-[#121319] dark:hover:border-[#B9C3FF]"
+                      >
+                        <span
+                          dir={cue.isRtl ? 'rtl' : 'ltr'}
+                          className={`truncate text-[11px] text-[#1A1B22] dark:text-[#E3E1EB] ${
+                            cue.isRtl ? 'font-arabic' : ''
+                          }`}
+                        >
+                          {cue.text}
+                        </span>
+                        <span className="font-code shrink-0 text-[10px] tabular-nums text-[#444653] dark:text-[#C5C5D5]">
+                          {cue.startSec.toFixed(1)}s–{cue.endSec.toFixed(1)}s
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {broadcastCaptions.length === 0 && (
+                <div className="flex items-center justify-between gap-2 rounded border border-[#C5C5D5] bg-[#FBF8FF] px-2.5 py-2 text-[11px] text-[#444653] dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <FileText className="h-3 w-3 shrink-0" />
+                    <span>Enter headline or cue lines to preview karaoke words.</span>
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </article>

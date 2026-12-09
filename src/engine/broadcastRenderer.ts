@@ -15,6 +15,7 @@ import {
   getActiveCaptionAtTime,
   type CaptionCue,
   type KaraokeStyleId,
+  type KaraokeTypographyId,
 } from './autoCaptions';
 import {
   renderAyahAlgorithmFrame,
@@ -60,6 +61,7 @@ export interface BroadcastRenderOptions {
   watermarkPosition?: WatermarkPosition;
   captions?: CaptionCue[];
   captionStyle?: KaraokeStyleId;
+  captionTypographyId?: KaraokeTypographyId;
   avatarImage?: HTMLImageElement | null;
   audioMix?: BroadcastAudioMixConfig;
   waveform?: WaveformVisualizerConfig;
@@ -295,6 +297,7 @@ function renderPostOverlayLayers(
         height,
         timeSec,
         opts.captionStyle ?? 'karaoke-gold',
+        opts.captionTypographyId ?? 'bold-sans',
       );
     }
   }

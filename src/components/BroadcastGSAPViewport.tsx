@@ -7,6 +7,12 @@ import {
   useState,
 } from 'react';
 import {
+  getActiveCaptionAtTime,
+  type CaptionCue,
+  type KaraokeStyleId,
+  type KaraokeTypographyId,
+} from '../engine/autoCaptions';
+import {
   evaluateWaveformWithPeaks,
   type AudioEnvelopeData,
   type WaveformVisualizerConfig,
@@ -47,6 +53,9 @@ interface BroadcastGSAPViewportProps {
   initialSeekSec: number;
   waveform?: WaveformVisualizerConfig;
   audioEnvelope?: AudioEnvelopeData | null;
+  captions?: CaptionCue[];
+  captionStyle?: KaraokeStyleId;
+  captionTypographyId?: KaraokeTypographyId;
 }
 
 const WAVEFORM_BAR_INDICES = Array.from({ length: 24 }, (_, idx) => idx);
@@ -102,6 +111,9 @@ export const BroadcastGSAPViewport = forwardRef<
     initialSeekSec,
     waveform,
     audioEnvelope,
+    captions,
+    captionStyle = 'karaoke-gold',
+    captionTypographyId = 'bold-sans',
   },
   ref,
 ) {
@@ -113,13 +125,43 @@ export const BroadcastGSAPViewport = forwardRef<
   const capTopRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const capBotRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const ribbonPathRef = useRef<SVGPathElement | null>(null);
+  const lastCaptionKeyRef = useRef<string>('');
+  const [activeCaptionSnap, setActiveCaptionSnap] = useState<{
+    cue: CaptionCue | null;
+    wordIdx: number;
+  }>({ cue: null, wordIdx: -1 });
   const [scaleFactor, setScaleFactor] = useState<number>(292 / 360);
 
   const waveformStyle = waveform?.style ?? 'symmetric-bars';
   const waveformGain = waveform?.gain ?? 1.0;
 
+  const syncDomCaptionAtTime = useCallback(
+    (timeSec: number) => {
+      if (!captions || captions.length === 0) {
+        if (lastCaptionKeyRef.current !== '') {
+          lastCaptionKeyRef.current = '';
+          setActiveCaptionSnap({ cue: null, wordIdx: -1 });
+        }
+        return;
+      }
+      const cue = getActiveCaptionAtTime(captions, timeSec);
+      const wordIdx = cue
+        ? cue.words.findIndex(
+            (w) => timeSec >= w.startSec && timeSec < w.endSec,
+          )
+        : -1;
+      const key = `${cue?.id ?? -1}:${wordIdx}`;
+      if (key !== lastCaptionKeyRef.current) {
+        lastCaptionKeyRef.current = key;
+        setActiveCaptionSnap({ cue, wordIdx });
+      }
+    },
+    [captions],
+  );
+
   const syncDomWaveformAtTime = useCallback(
     (timeSec: number) => {
+      syncDomCaptionAtTime(timeSec);
       if (!waveform?.enabled) return;
       const { bars: magnitudes, peaks } = evaluateWaveformWithPeaks(
         timeSec,
@@ -181,6 +223,7 @@ export const BroadcastGSAPViewport = forwardRef<
     [
       audioEnvelope,
       scaleFactor,
+      syncDomCaptionAtTime,
       waveform?.enabled,
       waveform?.smoothing,
       waveformGain,
@@ -206,8 +249,13 @@ export const BroadcastGSAPViewport = forwardRef<
     return () => obs.disconnect();
   }, []);
 
+  const hasCaptions = Boolean(captions && captions.length > 0);
+
   useEffect(() => {
-    if (!waveform?.enabled) return undefined;
+    if (!waveform?.enabled && !hasCaptions) {
+      syncDomCaptionAtTime(-1);
+      return undefined;
+    }
     syncDomWaveformAtTime(tlRef.current?.getTime() ?? initialSeekSec);
 
     let rafId = 0;
@@ -220,7 +268,13 @@ export const BroadcastGSAPViewport = forwardRef<
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [initialSeekSec, syncDomWaveformAtTime, waveform?.enabled]);
+  }, [
+    hasCaptions,
+    initialSeekSec,
+    syncDomCaptionAtTime,
+    syncDomWaveformAtTime,
+    waveform?.enabled,
+  ]);
 
   useImperativeHandle(
     ref,
@@ -306,6 +360,77 @@ export const BroadcastGSAPViewport = forwardRef<
           {renderEngine()}
         </TemplateProvider>
       </div>
+
+      {/* Live Word-Level Kinetic Karaoke Captions inside Safe Zone */}
+      {activeCaptionSnap.cue && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-3 bottom-[18.5%] z-10 flex justify-center"
+        >
+          <div
+            dir={activeCaptionSnap.cue.isRtl ? 'rtl' : 'ltr'}
+            style={{
+              fontFamily: activeCaptionSnap.cue.isRtl
+                ? "'Amiri Quran', 'Amiri', serif"
+                : captionTypographyId === 'editorial-serif'
+                  ? "'Playfair Display', Georgia, serif"
+                  : captionTypographyId === 'studio-mono'
+                    ? "'JetBrains Mono', monospace"
+                    : "'Plus Jakarta Sans', sans-serif",
+            }}
+            className={`flex max-w-[92%] flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-xl border bg-[#0f172a]/86 px-2.5 py-1.5 text-center font-bold shadow-lg backdrop-blur-sm ${
+              captionTypographyId === 'studio-mono'
+                ? 'rounded-lg text-[10.5px]'
+                : captionTypographyId === 'editorial-serif'
+                  ? 'text-[12.5px]'
+                  : 'text-[11.5px]'
+            } ${
+              captionStyle === 'emerald-spot'
+                ? 'border-emerald-400/55'
+                : captionStyle === 'editorial-bar'
+                  ? 'border-indigo-200/45'
+                  : 'border-amber-400/55'
+            }`}
+          >
+            {activeCaptionSnap.cue.words.map((word, wIdx) => {
+              const isActive = wIdx === activeCaptionSnap.wordIdx;
+              const isSpoken =
+                activeCaptionSnap.wordIdx >= 0 && wIdx < activeCaptionSnap.wordIdx;
+
+              const wordClass =
+                captionStyle === 'emerald-spot'
+                  ? isActive
+                    ? 'scale-105 rounded bg-emerald-400 px-1.5 py-0.5 text-emerald-950'
+                    : isSpoken
+                      ? 'text-white'
+                      : 'text-slate-200/60'
+                  : captionStyle === 'editorial-bar'
+                    ? isActive
+                      ? 'scale-105 border-b-2 border-amber-300 pb-0.5 text-white'
+                      : isSpoken
+                        ? 'text-slate-200'
+                        : 'text-slate-400/75'
+                    : isActive
+                      ? 'scale-105 rounded bg-amber-400/20 px-1 text-amber-300'
+                      : isSpoken
+                        ? 'text-amber-100'
+                        : 'text-slate-200/60';
+
+              return (
+                <span
+                  key={`${activeCaptionSnap.cue?.id}-dom-w-${wIdx}`}
+                  dir={word.isArabic ? 'rtl' : 'ltr'}
+                  className={`inline-block transition-[transform,color] duration-150 ${
+                    word.isArabic ? 'font-arabic text-sm leading-snug' : ''
+                  } ${wordClass}`}
+                >
+                  {word.text}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {waveform?.enabled && (
         <div

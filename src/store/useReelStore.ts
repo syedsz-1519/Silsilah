@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type {
   CaptionSourceMode,
   KaraokeStyleId,
+  KaraokeTypographyId,
 } from '../engine/autoCaptions';
 import {
   DEFAULT_WAVEFORM_CONFIG,
@@ -202,8 +203,12 @@ export interface ReelStoreState {
   customAvatarDataUrl: string | null;
   autoCaptionsEnabled: boolean;
   captionStyle: KaraokeStyleId;
+  captionTypographyId: KaraokeTypographyId;
+  captionTimingOffsetSec: number;
   captionSourceMode: CaptionSourceMode;
   customCaptionText: string;
+  broadcastCaptionsEnabled: boolean;
+  broadcastCaptionLines: string;
 
   // 60s Chapters, Authenticity & Silsilah Lineage
   chapters: ReelChapter[];
@@ -269,8 +274,12 @@ export interface ReelStoreState {
         | 'customAvatarDataUrl'
         | 'autoCaptionsEnabled'
         | 'captionStyle'
+        | 'captionTypographyId'
+        | 'captionTimingOffsetSec'
         | 'captionSourceMode'
         | 'customCaptionText'
+        | 'broadcastCaptionsEnabled'
+        | 'broadcastCaptionLines'
         | 'showCitationBadge'
         | 'uthmaniLock'
         | 'themeId'
@@ -340,8 +349,12 @@ export const useReelStore = create<ReelStoreState>()(
       customAvatarDataUrl: null,
       autoCaptionsEnabled: true,
       captionStyle: 'karaoke-gold',
+      captionTypographyId: 'bold-sans',
+      captionTimingOffsetSec: 0,
       captionSourceMode: 'script',
       customCaptionText: '',
+      broadcastCaptionsEnabled: true,
+      broadcastCaptionLines: '',
 
       chapters: buildDefaultChapters(
         60,
@@ -560,8 +573,12 @@ export const useReelStore = create<ReelStoreState>()(
         customAvatarDataUrl: state.customAvatarDataUrl,
         autoCaptionsEnabled: state.autoCaptionsEnabled,
         captionStyle: state.captionStyle,
+        captionTypographyId: state.captionTypographyId,
+        captionTimingOffsetSec: state.captionTimingOffsetSec,
         captionSourceMode: state.captionSourceMode,
         customCaptionText: state.customCaptionText,
+        broadcastCaptionsEnabled: state.broadcastCaptionsEnabled,
+        broadcastCaptionLines: state.broadcastCaptionLines,
         chapters: state.chapters,
         citation: state.citation,
         showCitationBadge: state.showCitationBadge,
@@ -641,6 +658,23 @@ export const useReelStore = create<ReelStoreState>()(
         }
         if (typeof state.customCaptionText !== 'string') {
           state.customCaptionText = '';
+        }
+        if (
+          state.captionTypographyId !== 'bold-sans' &&
+          state.captionTypographyId !== 'editorial-serif' &&
+          state.captionTypographyId !== 'studio-mono'
+        ) {
+          state.captionTypographyId = 'bold-sans';
+        }
+        const offset = Number(state.captionTimingOffsetSec);
+        if (!Number.isFinite(offset) || offset < -2 || offset > 2) {
+          state.captionTimingOffsetSec = 0;
+        }
+        if (typeof state.broadcastCaptionsEnabled !== 'boolean') {
+          state.broadcastCaptionsEnabled = true;
+        }
+        if (typeof state.broadcastCaptionLines !== 'string') {
+          state.broadcastCaptionLines = '';
         }
         const wf = state.waveformConfig as Partial<WaveformVisualizerConfig> | undefined;
         const validStyle =

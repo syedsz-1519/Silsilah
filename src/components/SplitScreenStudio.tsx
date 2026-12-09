@@ -97,6 +97,8 @@ export function SplitScreenStudio({
     customAvatarDataUrl,
     autoCaptionsEnabled,
     captionStyle,
+    captionTypographyId,
+    captionTimingOffsetSec,
     captionSourceMode,
     customCaptionText,
     chapters,
@@ -238,12 +240,14 @@ export function SplitScreenStudio({
             customText: customCaptionText,
             voiceSpeed,
             uthmaniLock,
+            timingOffsetSec: captionTimingOffsetSec,
           })
         : [],
     [
       arabicText,
       autoCaptionsEnabled,
       captionSourceMode,
+      captionTimingOffsetSec,
       customCaptionText,
       durationSec,
       headline,
@@ -272,12 +276,14 @@ export function SplitScreenStudio({
       watermarkPosition,
       captions,
       captionStyle,
+      captionTypographyId,
       avatarImage: loadedAvatarImgRef.current,
     }),
     [
       activePreset,
       activeTheme,
       captionStyle,
+      captionTypographyId,
       captions,
       crf,
       durationSec,
@@ -888,7 +894,11 @@ export function SplitScreenStudio({
                     style={
                       activeCaption.isRtl
                         ? { fontFamily: `'${arabicFont}', 'Amiri Quran', 'Amiri', serif` }
-                        : undefined
+                        : captionTypographyId === 'editorial-serif'
+                          ? { fontFamily: `'Playfair Display', 'Georgia', serif` }
+                          : captionTypographyId === 'studio-mono'
+                            ? { fontFamily: `'JetBrains Mono', ui-monospace, monospace` }
+                            : undefined
                     }
                     className={`flex max-w-[92%] flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-xl border bg-slate-950/86 px-3 py-1.5 text-center text-xs font-bold shadow-lg backdrop-blur-md ${
                       captionStyle === 'emerald-spot'
