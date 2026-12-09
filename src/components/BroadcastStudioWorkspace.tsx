@@ -5,9 +5,18 @@ import {
   Play,
   ShieldCheck,
   Smartphone,
+  Upload,
   Wand2,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
 import {
   BroadcastGSAPViewport,
   type BroadcastGSAPViewportHandle,
@@ -23,12 +32,12 @@ import {
   type GSAPPresetTemplate,
 } from '../data/gsapTemplates';
 import {
-  DEFAULT_WAVEFORM_CONFIG,
   WAVEFORM_COLOR_SWATCHES,
   extractAudioEnvelopeFromUrl,
   type AudioEnvelopeData,
-  type WaveformVisualizerConfig,
+  type WaveformStyleId,
 } from '../engine/audioWaveform';
+import { useReelStore } from '../store/useReelStore';
 import {
   NINE_STEP_PIPELINE_LABELS,
   renderBroadcastFrame,
@@ -128,11 +137,18 @@ export function BroadcastStudioWorkspace({
   const [committedFrame, setCommittedFrame] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [gsapMountSeekSec, setGsapMountSeekSec] = useState<number>(0);
-  const [waveformConfig, setWaveformConfig] =
-    useState<WaveformVisualizerConfig>(DEFAULT_WAVEFORM_CONFIG);
+  const waveformConfig = useReelStore((s) => s.waveformConfig);
+  const setWaveformConfig = useReelStore((s) => s.setWaveformConfig);
+  const voiceoverDataUrl = useReelStore((s) => s.voiceoverDataUrl);
+  const addToast = useReelStore((s) => s.addToast);
+  const [localAudioTrack, setLocalAudioTrack] = useState<AudioTrackConfig | null>(
+    null,
+  );
   const [audioEnvelope, setAudioEnvelope] = useState<AudioEnvelopeData | null>(
     null,
   );
+  const localAudioInputRef = useRef<HTMLInputElement | null>(null);
+  const localAudioUrlRef = useRef<string | null>(null);
 
   // Pipeline state
   const [pipelineSteps, setPipelineSteps] = useState<PipelineStepState[]>(() =>
@@ -179,16 +195,34 @@ export function BroadcastStudioWorkspace({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (localAudioUrlRef.current) {
+        URL.revokeObjectURL(localAudioUrlRef.current);
+        localAudioUrlRef.current = null;
+      }
     };
   }, []);
 
+  const resolvedAudioUrl =
+    localAudioTrack?.objectUrl ||
+    audioTrack?.objectUrl ||
+    voiceoverDataUrl ||
+    null;
+
+  const resolvedAudioLabel = localAudioTrack?.name
+    ? localAudioTrack.name
+    : audioTrack?.objectUrl && audioTrack.name
+      ? audioTrack.name
+      : voiceoverDataUrl
+        ? 'AI Voiceover'
+        : 'Reactive ambient fallback';
+
   useEffect(() => {
-    if (!audioTrack?.objectUrl) {
+    if (!resolvedAudioUrl) {
       setAudioEnvelope(null);
       return undefined;
     }
     const controller = new AbortController();
-    void extractAudioEnvelopeFromUrl(audioTrack.objectUrl, controller.signal).then(
+    void extractAudioEnvelopeFromUrl(resolvedAudioUrl, controller.signal).then(
       (env) => {
         if (!controller.signal.aborted) {
           setAudioEnvelope(env);
@@ -196,7 +230,41 @@ export function BroadcastStudioWorkspace({
       },
     );
     return () => controller.abort();
-  }, [audioTrack?.objectUrl]);
+  }, [resolvedAudioUrl]);
+
+  const handleLocalAudioUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (localAudioUrlRef.current) {
+      URL.revokeObjectURL(localAudioUrlRef.current);
+      localAudioUrlRef.current = null;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    localAudioUrlRef.current = objectUrl;
+    setLocalAudioTrack({
+      id: `broadcast-audio-${Date.now()}`,
+      name: file.name,
+      kind: 'uploaded',
+      objectUrl,
+      volume: 1,
+      startOffsetSec: 0,
+      durationSec,
+    });
+    addToast({
+      kind: 'success',
+      title: 'Waveform Audio Loaded',
+      message: `Decoding ${file.name} into real-time 3-band spectral envelope.`,
+    });
+  };
+
+  const handleClearLocalAudio = () => {
+    if (localAudioUrlRef.current) {
+      URL.revokeObjectURL(localAudioUrlRef.current);
+      localAudioUrlRef.current = null;
+    }
+    setLocalAudioTrack(null);
+  };
 
   const parsedScript = useMemo(() => parseGSAPScript(gsapSource), [gsapSource]);
 
@@ -487,8 +555,16 @@ export function BroadcastStudioWorkspace({
           watermarkText,
           waveform: waveformConfig,
           audioEnvelope,
+          ...( !localAudioTrack && !audioTrack && voiceoverDataUrl
+            ? {
+                audioMix: {
+                  base64Voice: voiceoverDataUrl,
+                  voiceExt: voiceoverDataUrl.includes('wav') ? 'wav' : 'mp3',
+                },
+              }
+            : {}),
         },
-        audioTrack,
+        localAudioTrack ?? audioTrack,
         ffmpegAvailable,
         controller.signal,
         {
@@ -1074,14 +1150,14 @@ export function BroadcastStudioWorkspace({
         {/* AUDIO WAVEFORM VISUALIZER LAYER */}
         <article className="flex flex-col gap-2.5 rounded-lg border border-[#C5C5D5] bg-[#EEEDF6] p-3.5 dark:border-[#444653] dark:bg-[#1E1F26]">
           <header className="flex items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
                 Audio Waveform Layer
               </h2>
-              <p className="mt-0.5 text-[11px] text-[#444653] dark:text-[#C5C5D5]">
-                {audioEnvelope && audioTrack?.name
-                  ? `${audioTrack.name} · Bottom safe zone`
-                  : 'Reactive ambient fallback · Bottom safe zone'}
+              <p className="mt-0.5 truncate font-code text-[11px] tabular-nums text-[#444653] dark:text-[#C5C5D5]">
+                {audioEnvelope
+                  ? `${resolvedAudioLabel} · ${audioEnvelope.durationSec.toFixed(1)}s`
+                  : `${resolvedAudioLabel} · Safe zone`}
               </p>
             </div>
             <button
@@ -1090,9 +1166,9 @@ export function BroadcastStudioWorkspace({
               aria-checked={waveformConfig.enabled}
               disabled={isRendering}
               onClick={() =>
-                setWaveformConfig((prev) => ({ ...prev, enabled: !prev.enabled }))
+                setWaveformConfig({ enabled: !waveformConfig.enabled })
               }
-              className={`min-h-[30px] cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-semibold transition whitespace-nowrap shrink-0 ${
+              className={`min-h-[30px] shrink-0 cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-semibold transition whitespace-nowrap ${
                 waveformConfig.enabled
                   ? 'border-[#006D37] bg-[#006D37]/15 text-[#006D37] dark:border-[#61DE8A] dark:bg-[#61DE8A]/15 dark:text-[#61DE8A]'
                   : 'border-[#C5C5D5] bg-[#FBF8FF] text-[#444653] dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5]'
@@ -1103,10 +1179,79 @@ export function BroadcastStudioWorkspace({
           </header>
 
           {waveformConfig.enabled && (
-            <div className="space-y-2.5 border-t border-[#C5C5D5]/70 pt-2.5 dark:border-[#444653]/70">
+            <div className="space-y-3 border-t border-[#C5C5D5]/70 pt-2.5 dark:border-[#444653]/70">
+              {/* Direct Audio Upload / Source Reset */}
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  ref={localAudioInputRef}
+                  type="file"
+                  accept="audio/*"
+                  onChange={handleLocalAudioUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isRendering}
+                  onClick={() => localAudioInputRef.current?.click()}
+                  className="inline-flex min-h-[30px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#C5C5D5] bg-[#FBF8FF] px-2.5 py-1 text-[11px] font-semibold text-[#1A1B22] transition hover:border-[#3953BD] hover:text-[#3953BD] disabled:opacity-50 whitespace-nowrap dark:border-[#444653] dark:bg-[#121319] dark:text-[#E3E1EB] dark:hover:border-[#B9C3FF] dark:hover:text-[#B9C3FF]"
+                >
+                  <Upload className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    {localAudioTrack ? `Replace (${localAudioTrack.name})` : 'Upload Audio (MP3/WAV)'}
+                  </span>
+                </button>
+                {localAudioTrack && (
+                  <button
+                    type="button"
+                    disabled={isRendering}
+                    onClick={handleClearLocalAudio}
+                    aria-label="Clear uploaded waveform audio"
+                    title="Clear uploaded audio"
+                    className="inline-flex min-h-[30px] shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[#C5C5D5] bg-[#FBF8FF] px-2 py-1 text-[11px] font-medium text-[#444653] transition hover:border-[#BA1A1A] hover:text-[#BA1A1A] whitespace-nowrap dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5] dark:hover:border-[#FFB4AB] dark:hover:text-[#FFB4AB]"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Visualizer Style Segmented Buttons */}
+              <div className="space-y-1">
+                <span className="block text-[11px] font-medium text-[#444653] dark:text-[#C5C5D5]">
+                  Visualizer Style
+                </span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'symmetric-bars', label: 'Symmetric Bars' },
+                      { id: 'smooth-ribbon', label: 'Smooth Ribbon' },
+                      { id: 'mirror-pulse', label: 'Mirror Pulse' },
+                    ] as { id: WaveformStyleId; label: string }[]
+                  ).map((opt) => {
+                    const active = (waveformConfig.style ?? 'symmetric-bars') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isRendering}
+                        onClick={() => setWaveformConfig({ style: opt.id })}
+                        className={`min-h-[30px] cursor-pointer rounded-md border px-1.5 py-1 text-[10px] font-semibold tracking-tight whitespace-nowrap shrink-0 transition ${
+                          active
+                            ? 'border-[#3953BD] bg-[#3953BD]/15 text-[#3953BD] dark:border-[#B9C3FF] dark:bg-[#B9C3FF]/15 dark:text-[#B9C3FF]'
+                            : 'border-[#C5C5D5] bg-[#FBF8FF] text-[#444653] hover:text-[#1A1B22] dark:border-[#444653] dark:bg-[#121319] dark:text-[#C5C5D5] dark:hover:text-[#E3E1EB]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Color Swatches & Picker */}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-[#444653] dark:text-[#C5C5D5]">
-                  Bar Color
+                  Wave Color
                 </span>
                 <div className="flex items-center gap-1.5">
                   {WAVEFORM_COLOR_SWATCHES.map((sw) => {
@@ -1119,9 +1264,7 @@ export function BroadcastStudioWorkspace({
                         disabled={isRendering}
                         aria-label={`Set waveform color ${sw.label}`}
                         title={sw.label}
-                        onClick={() =>
-                          setWaveformConfig((prev) => ({ ...prev, color: sw.hex }))
-                        }
+                        onClick={() => setWaveformConfig({ color: sw.hex })}
                         className={`h-5 w-5 cursor-pointer rounded-full border transition ${
                           isSelected
                             ? 'scale-110 border-[#3953BD] ring-2 ring-[#3953BD]/40 dark:border-[#B9C3FF] dark:ring-[#B9C3FF]/40'
@@ -1138,10 +1281,7 @@ export function BroadcastStudioWorkspace({
                       disabled={isRendering}
                       value={waveformConfig.color}
                       onChange={(e) =>
-                        setWaveformConfig((prev) => ({
-                          ...prev,
-                          color: e.target.value,
-                        }))
+                        setWaveformConfig({ color: e.target.value })
                       }
                       className="h-5 w-6 cursor-pointer rounded border border-[#C5C5D5] bg-transparent p-0 dark:border-[#444653]"
                     />
@@ -1152,6 +1292,7 @@ export function BroadcastStudioWorkspace({
                 </div>
               </div>
 
+              {/* Amplitude Smoothing Slider */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-medium text-[#444653] dark:text-[#C5C5D5]">
@@ -1170,10 +1311,32 @@ export function BroadcastStudioWorkspace({
                   aria-label="Waveform amplitude smoothing"
                   value={waveformConfig.smoothing}
                   onChange={(e) =>
-                    setWaveformConfig((prev) => ({
-                      ...prev,
-                      smoothing: Number(e.target.value),
-                    }))
+                    setWaveformConfig({ smoothing: Number(e.target.value) })
+                  }
+                  className="w-full cursor-pointer accent-[#3953BD] dark:accent-[#B9C3FF]"
+                />
+              </div>
+
+              {/* Sensitivity Gain Slider */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-[#444653] dark:text-[#C5C5D5]">
+                    Sensitivity Gain
+                  </span>
+                  <span className="font-code font-semibold tabular-nums text-[#3953BD] dark:text-[#B9C3FF]">
+                    {(waveformConfig.gain ?? 1.0).toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.5}
+                  step={0.05}
+                  disabled={isRendering}
+                  aria-label="Waveform sensitivity gain"
+                  value={waveformConfig.gain ?? 1.0}
+                  onChange={(e) =>
+                    setWaveformConfig({ gain: Number(e.target.value) })
                   }
                   className="w-full cursor-pointer accent-[#3953BD] dark:accent-[#B9C3FF]"
                 />

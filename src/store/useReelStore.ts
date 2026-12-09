@@ -4,6 +4,10 @@ import type {
   CaptionSourceMode,
   KaraokeStyleId,
 } from '../engine/autoCaptions';
+import {
+  DEFAULT_WAVEFORM_CONFIG,
+  type WaveformVisualizerConfig,
+} from '../engine/audioWaveform';
 import type { BroadcastRenderResult, WatermarkPosition } from '../engine/broadcastRenderer';
 import type { ArabicFontFamily } from '../types/animator';
 
@@ -225,6 +229,7 @@ export interface ReelStoreState {
   smartTrimToVoice: boolean;
   musicMood: MusicMoodOption;
   sfxEnabled: boolean;
+  waveformConfig: WaveformVisualizerConfig;
 
   // Export Tab
   durationSec: number;
@@ -295,6 +300,7 @@ export interface ReelStoreState {
   applyDurationPreset: (sec: 15 | 30 | 45 | 60) => void;
   patchCitation: (patch: Partial<CitationConfig>) => void;
   setLineage: (lineage: SilsilahLineage) => void;
+  setWaveformConfig: (patch: Partial<WaveformVisualizerConfig>) => void;
   setVoiceoverDataUrl: (url: string | null) => void;
   setRenderState: (patch: {
     renderStatus?: ReelStoreState['renderStatus'];
@@ -364,6 +370,7 @@ export const useReelStore = create<ReelStoreState>()(
       smartTrimToVoice: false,
       musicMood: 'soft',
       sfxEnabled: true,
+      waveformConfig: DEFAULT_WAVEFORM_CONFIG,
 
       durationSec: 60,
       fps: 60,
@@ -456,6 +463,10 @@ export const useReelStore = create<ReelStoreState>()(
         })),
 
       setLineage: (lineage) => set({ lineage }),
+      setWaveformConfig: (patch) =>
+        set((state) => ({
+          waveformConfig: { ...state.waveformConfig, ...patch },
+        })),
       setVoiceoverDataUrl: (voiceoverDataUrl) => set({ voiceoverDataUrl }),
       setRenderState: (patch) => set((state) => ({ ...state, ...patch })),
 
@@ -570,6 +581,7 @@ export const useReelStore = create<ReelStoreState>()(
         smartTrimToVoice: state.smartTrimToVoice,
         musicMood: state.musicMood,
         sfxEnabled: state.sfxEnabled,
+        waveformConfig: state.waveformConfig,
         durationSec: state.durationSec,
         fps: state.fps,
         crf: state.crf,
@@ -630,6 +642,26 @@ export const useReelStore = create<ReelStoreState>()(
         if (typeof state.customCaptionText !== 'string') {
           state.customCaptionText = '';
         }
+        const wf = state.waveformConfig as Partial<WaveformVisualizerConfig> | undefined;
+        const validStyle =
+          wf?.style === 'symmetric-bars' ||
+          wf?.style === 'smooth-ribbon' ||
+          wf?.style === 'mirror-pulse'
+            ? wf.style
+            : DEFAULT_WAVEFORM_CONFIG.style;
+        state.waveformConfig = {
+          enabled: typeof wf?.enabled === 'boolean' ? wf.enabled : DEFAULT_WAVEFORM_CONFIG.enabled,
+          style: validStyle,
+          color: typeof wf?.color === 'string' && wf.color ? wf.color : DEFAULT_WAVEFORM_CONFIG.color,
+          smoothing:
+            typeof wf?.smoothing === 'number' && Number.isFinite(wf.smoothing)
+              ? Math.max(0, Math.min(0.95, wf.smoothing))
+              : DEFAULT_WAVEFORM_CONFIG.smoothing,
+          gain:
+            typeof wf?.gain === 'number' && Number.isFinite(wf.gain)
+              ? Math.max(0.5, Math.min(2.5, wf.gain))
+              : DEFAULT_WAVEFORM_CONFIG.gain,
+        };
       },
     },
   ),

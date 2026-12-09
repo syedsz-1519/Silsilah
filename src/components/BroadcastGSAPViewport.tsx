@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react';
 import {
-  evaluateWaveformBars,
+  evaluateWaveformWithPeaks,
   type AudioEnvelopeData,
   type WaveformVisualizerConfig,
 } from '../engine/audioWaveform';
@@ -51,6 +51,42 @@ interface BroadcastGSAPViewportProps {
 
 const WAVEFORM_BAR_INDICES = Array.from({ length: 24 }, (_, idx) => idx);
 
+function buildSmoothRibbonSvgPath(magnitudes: number[]): string {
+  const width = 240;
+  const midY = 18;
+  const maxHalf = 14.5;
+  const count = magnitudes.length;
+  if (count < 2) return '';
+  const stepX = width / (count - 1);
+
+  const topPts = magnitudes.map((mag, idx) => ({
+    x: idx * stepX,
+    y: midY - Math.max(1.4, mag * maxHalf),
+  }));
+  const botPts = magnitudes.map((mag, idx) => ({
+    x: idx * stepX,
+    y: midY + Math.max(1.4, mag * maxHalf),
+  }));
+
+  const parts: string[] = [`M ${topPts[0].x.toFixed(1)} ${topPts[0].y.toFixed(1)}`];
+  for (let i = 0; i < topPts.length - 1; i += 1) {
+    const mx = ((topPts[i].x + topPts[i + 1].x) / 2).toFixed(1);
+    const my = ((topPts[i].y + topPts[i + 1].y) / 2).toFixed(1);
+    parts.push(`Q ${topPts[i].x.toFixed(1)} ${topPts[i].y.toFixed(1)} ${mx} ${my}`);
+  }
+  const lastTop = topPts[topPts.length - 1];
+  const lastBot = botPts[botPts.length - 1];
+  parts.push(`L ${lastTop.x.toFixed(1)} ${lastTop.y.toFixed(1)}`);
+  parts.push(`L ${lastBot.x.toFixed(1)} ${lastBot.y.toFixed(1)}`);
+  for (let i = botPts.length - 1; i > 0; i -= 1) {
+    const mx = ((botPts[i].x + botPts[i - 1].x) / 2).toFixed(1);
+    const my = ((botPts[i].y + botPts[i - 1].y) / 2).toFixed(1);
+    parts.push(`Q ${botPts[i].x.toFixed(1)} ${botPts[i].y.toFixed(1)} ${mx} ${my}`);
+  }
+  parts.push(`L ${botPts[0].x.toFixed(1)} ${botPts[0].y.toFixed(1)} Z`);
+  return parts.join(' ');
+}
+
 export const BroadcastGSAPViewport = forwardRef<
   BroadcastGSAPViewportHandle,
   BroadcastGSAPViewportProps
@@ -72,17 +108,67 @@ export const BroadcastGSAPViewport = forwardRef<
   const tlRef = useRef<GSAPTimelineControls | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const barRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const mirrorTopRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const mirrorBotRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const capTopRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const capBotRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const ribbonPathRef = useRef<SVGPathElement | null>(null);
   const [scaleFactor, setScaleFactor] = useState<number>(292 / 360);
+
+  const waveformStyle = waveform?.style ?? 'symmetric-bars';
+  const waveformGain = waveform?.gain ?? 1.0;
 
   const syncDomWaveformAtTime = useCallback(
     (timeSec: number) => {
       if (!waveform?.enabled) return;
-      const magnitudes = evaluateWaveformBars(
+      const { bars: magnitudes, peaks } = evaluateWaveformWithPeaks(
         timeSec,
         waveform.smoothing,
         24,
         audioEnvelope,
+        waveformGain,
       );
+
+      if (waveformStyle === 'smooth-ribbon') {
+        if (ribbonPathRef.current) {
+          ribbonPathRef.current.setAttribute(
+            'd',
+            buildSmoothRibbonSvgPath(magnitudes),
+          );
+        }
+        return;
+      }
+
+      if (waveformStyle === 'mirror-pulse') {
+        const halfPx = Math.max(5, 6.2 * scaleFactor);
+        for (let i = 0; i < 24; i += 1) {
+          const mag = magnitudes[i];
+          const peak = peaks[i];
+          const sy = Math.max(0.14, mag);
+          const peakOffsetPx = Math.max(sy * halfPx + 1, peak * halfPx);
+
+          const topEl = mirrorTopRefs.current[i];
+          if (topEl) {
+            topEl.style.transform = `scaleY(${sy.toFixed(3)})`;
+            topEl.style.opacity = String(0.72 + mag * 0.28);
+          }
+          const botEl = mirrorBotRefs.current[i];
+          if (botEl) {
+            botEl.style.transform = `scaleY(${sy.toFixed(3)})`;
+            botEl.style.opacity = String(0.72 + mag * 0.28);
+          }
+          const topCap = capTopRefs.current[i];
+          if (topCap) {
+            topCap.style.transform = `translateY(${(-peakOffsetPx).toFixed(2)}px)`;
+          }
+          const botCap = capBotRefs.current[i];
+          if (botCap) {
+            botCap.style.transform = `translateY(${peakOffsetPx.toFixed(2)}px)`;
+          }
+        }
+        return;
+      }
+
       for (let i = 0; i < 24; i += 1) {
         const node = barRefs.current[i];
         if (!node) continue;
@@ -92,7 +178,14 @@ export const BroadcastGSAPViewport = forwardRef<
         node.style.opacity = String(0.76 + mag * 0.24);
       }
     },
-    [audioEnvelope, waveform?.enabled, waveform?.smoothing],
+    [
+      audioEnvelope,
+      scaleFactor,
+      waveform?.enabled,
+      waveform?.smoothing,
+      waveformGain,
+      waveformStyle,
+    ],
   );
 
   useEffect(() => {
@@ -183,6 +276,8 @@ export const BroadcastGSAPViewport = forwardRef<
     }
   };
 
+  const waveColor = waveform?.color || '#61DE8A';
+
   return (
     <div
       ref={hostRef}
@@ -215,34 +310,139 @@ export const BroadcastGSAPViewport = forwardRef<
       {waveform?.enabled && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-white/15 bg-[#0c101a]/55"
+          className="pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-white/15 bg-[#0c101a]/58"
           style={{
             top: '87.9%',
-            padding: `${2.5 * (scaleFactor * (360 / 1080)) * 1}px`,
-            paddingLeft: `${Math.max(5, 7 * scaleFactor * 0.45)}px`,
-            paddingRight: `${Math.max(5, 7 * scaleFactor * 0.45)}px`,
-            height: `${Math.max(14, 18 * scaleFactor)}px`,
+            paddingLeft: `${Math.max(5, 7 * scaleFactor * 0.6)}px`,
+            paddingRight: `${Math.max(5, 7 * scaleFactor * 0.6)}px`,
+            height: `${Math.max(15, 20 * scaleFactor)}px`,
             borderRadius: `${Math.max(4, 5 * scaleFactor)}px`,
-            gap: `${Math.max(2, 3 * scaleFactor * 0.9)}px`,
+            gap:
+              waveformStyle === 'smooth-ribbon'
+                ? 0
+                : `${Math.max(2, 2.8 * scaleFactor)}px`,
           }}
         >
-          {WAVEFORM_BAR_INDICES.map((barIdx) => (
-            <span
-              key={barIdx}
-              ref={(el) => {
-                barRefs.current[barIdx] = el;
-              }}
-              className="block rounded-full"
+          {waveformStyle === 'smooth-ribbon' ? (
+            <svg
+              viewBox="0 0 240 36"
+              preserveAspectRatio="none"
               style={{
-                width: `${Math.max(2, 2.7 * scaleFactor)}px`,
-                height: `${Math.max(10, 13 * scaleFactor)}px`,
-                backgroundColor: waveform.color || '#61DE8A',
-                boxShadow: `0 0 ${Math.max(3, 4 * scaleFactor)}px ${waveform.color || '#61DE8A'}`,
-                transformOrigin: 'center center',
-                willChange: 'transform, opacity',
+                width: `${Math.max(115, 134 * scaleFactor)}px`,
+                height: `${Math.max(13, 17 * scaleFactor)}px`,
               }}
-            />
-          ))}
+            >
+              <line
+                x1="0"
+                y1="18"
+                x2="240"
+                y2="18"
+                stroke="rgba(255,255,255,0.34)"
+                strokeWidth="1"
+              />
+              <path
+                ref={ribbonPathRef}
+                fill={waveColor}
+                fillOpacity="0.48"
+                stroke={waveColor}
+                strokeWidth="1.6"
+              />
+            </svg>
+          ) : waveformStyle === 'mirror-pulse' ? (
+            <div
+              className="relative flex items-center"
+              style={{ gap: `${Math.max(2, 2.8 * scaleFactor)}px` }}
+            >
+              <span
+                className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-white/25"
+              />
+              {WAVEFORM_BAR_INDICES.map((barIdx) => {
+                const barW = `${Math.max(2, 2.6 * scaleFactor)}px`;
+                const armH = `${Math.max(5, 6.2 * scaleFactor)}px`;
+                return (
+                  <div
+                    key={barIdx}
+                    className="relative flex flex-col items-center justify-center"
+                    style={{
+                      width: barW,
+                      height: `${Math.max(13, 16 * scaleFactor)}px`,
+                    }}
+                  >
+                    <span
+                      ref={(el) => {
+                        capTopRefs.current[barIdx] = el;
+                      }}
+                      className="absolute top-1/2 left-0 block rounded-xs"
+                      style={{
+                        width: barW,
+                        height: '1.5px',
+                        backgroundColor: waveColor,
+                        willChange: 'transform',
+                      }}
+                    />
+                    <span
+                      ref={(el) => {
+                        mirrorTopRefs.current[barIdx] = el;
+                      }}
+                      className="block rounded-t-sm"
+                      style={{
+                        width: barW,
+                        height: armH,
+                        marginBottom: '1px',
+                        backgroundColor: waveColor,
+                        transformOrigin: 'bottom center',
+                        willChange: 'transform, opacity',
+                      }}
+                    />
+                    <span
+                      ref={(el) => {
+                        mirrorBotRefs.current[barIdx] = el;
+                      }}
+                      className="block rounded-b-sm"
+                      style={{
+                        width: barW,
+                        height: armH,
+                        marginTop: '1px',
+                        backgroundColor: waveColor,
+                        transformOrigin: 'top center',
+                        willChange: 'transform, opacity',
+                      }}
+                    />
+                    <span
+                      ref={(el) => {
+                        capBotRefs.current[barIdx] = el;
+                      }}
+                      className="absolute top-1/2 left-0 block rounded-xs"
+                      style={{
+                        width: barW,
+                        height: '1.5px',
+                        backgroundColor: waveColor,
+                        willChange: 'transform',
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            WAVEFORM_BAR_INDICES.map((barIdx) => (
+              <span
+                key={barIdx}
+                ref={(el) => {
+                  barRefs.current[barIdx] = el;
+                }}
+                className="block rounded-full"
+                style={{
+                  width: `${Math.max(2, 2.7 * scaleFactor)}px`,
+                  height: `${Math.max(10, 13 * scaleFactor)}px`,
+                  backgroundColor: waveColor,
+                  boxShadow: `0 0 ${Math.max(3, 4 * scaleFactor)}px ${waveColor}`,
+                  transformOrigin: 'center center',
+                  willChange: 'transform, opacity',
+                }}
+              />
+            ))
+          )}
         </div>
       )}
 

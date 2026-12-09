@@ -1,13 +1,19 @@
+export type WaveformStyleId = 'symmetric-bars' | 'smooth-ribbon' | 'mirror-pulse';
+
 export interface WaveformVisualizerConfig {
   enabled: boolean;
+  style: WaveformStyleId;
   color: string;
   smoothing: number; // 0.00 (raw transient) to 0.95 (heavy damping)
+  gain: number; // 0.50 to 2.50 amplitude sensitivity boost
 }
 
 export const DEFAULT_WAVEFORM_CONFIG: WaveformVisualizerConfig = {
   enabled: true,
+  style: 'symmetric-bars',
   color: '#61DE8A',
   smoothing: 0.72,
+  gain: 1.0,
 };
 
 export const WAVEFORM_COLOR_SWATCHES: readonly { label: string; hex: string }[] = [
@@ -27,15 +33,36 @@ export interface AudioEnvelopeData {
   high: Float32Array;
 }
 
+function decodeDataUrlToArrayBuffer(dataUrl: string): ArrayBuffer | null {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx);
+  const body = dataUrl.slice(commaIdx + 1);
+  if (header.includes(';base64')) {
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+  const text = decodeURIComponent(body);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) {
+    bytes[i] = text.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
 /**
- * Decodes an audio file URL into compact 30Hz 3-band spectral energy buckets
+ * Decodes an audio file URL or data:audio URL into compact 30Hz 3-band spectral energy buckets
  * so scrubbing, 60fps canvas preview, and offline PNG frame export match identically.
  */
 export async function extractAudioEnvelopeFromUrl(
-  objectUrl: string,
+  audioUrl: string,
   signal?: AbortSignal,
 ): Promise<AudioEnvelopeData | null> {
-  if (!objectUrl || typeof window === 'undefined') return null;
+  if (!audioUrl || typeof window === 'undefined') return null;
 
   const AudioCtx =
     window.AudioContext ||
@@ -43,10 +70,15 @@ export async function extractAudioEnvelopeFromUrl(
       .webkitAudioContext;
   if (!AudioCtx) return null;
 
-  const res = await fetch(objectUrl, { signal });
-  if (!res.ok) return null;
-  const arrayBuffer = await res.arrayBuffer();
-  if (signal?.aborted) return null;
+  let arrayBuffer: ArrayBuffer | null = null;
+  if (audioUrl.startsWith('data:')) {
+    arrayBuffer = decodeDataUrlToArrayBuffer(audioUrl);
+  } else {
+    const res = await fetch(audioUrl, { signal });
+    if (!res.ok) return null;
+    arrayBuffer = await res.arrayBuffer();
+  }
+  if (!arrayBuffer || signal?.aborted) return null;
 
   const audioCtx = new AudioCtx();
   try {
@@ -161,9 +193,11 @@ function computeRawBarsAtTime(
   timeSec: number,
   barCount: number,
   envelope?: AudioEnvelopeData | null,
+  gain = 1.0,
 ): number[] {
   const { bass, mid, high } = sampleEnvelopeBandsAtTime(timeSec, envelope);
   const half = (barCount - 1) / 2;
+  const clampedGain = Math.max(0.5, Math.min(2.5, Number.isFinite(gain) ? gain : 1.0));
   const out = new Array<number>(barCount);
 
   for (let i = 0; i < barCount; i += 1) {
@@ -179,8 +213,9 @@ function computeRawBarsAtTime(
       0.8 +
       0.2 * Math.sin(timeSec * 8.4 + normDist * 5.2 + (i % 3) * 0.7);
     const symmetryTaper = 1 - normDist * 0.34;
-    const floor = 0.08 + (1 - normDist) * 0.06;
-    out[i] = Math.max(0.08, Math.min(1, floor + bandEnergy * ripple * symmetryTaper));
+    const floor = 0.08 + (1 - normDist) * 0.05;
+    const boosted = floor + bandEnergy * ripple * symmetryTaper * clampedGain;
+    out[i] = Math.max(0.08, Math.min(1, boosted));
   }
 
   return out;
@@ -188,33 +223,64 @@ function computeRawBarsAtTime(
 
 /**
  * Evaluates normalized [0..1] bar heights deterministically at `timeSec`
- * with exponential causal lookback smoothing (`0.00`..`0.95`).
+ * with exponential causal lookback smoothing (`0.00`..`0.95`) and amplitude gain (`0.50`..`2.50`).
  */
 export function evaluateWaveformBars(
   timeSec: number,
   smoothing: number,
   barCount = 24,
   envelope?: AudioEnvelopeData | null,
+  gain = 1.0,
 ): number[] {
   const alpha = Math.max(0, Math.min(0.95, Number.isFinite(smoothing) ? smoothing : 0.72));
   if (alpha <= 0.01) {
-    return computeRawBarsAtTime(timeSec, barCount, envelope);
+    return computeRawBarsAtTime(timeSec, barCount, envelope, gain);
   }
 
   const lookbackSteps = 16;
   const stepDt = 1 / 30;
   const tStart = Math.max(0, timeSec - (lookbackSteps - 1) * stepDt);
-  const smoothed = computeRawBarsAtTime(tStart, barCount, envelope);
+  const smoothed = computeRawBarsAtTime(tStart, barCount, envelope, gain);
 
   for (let s = 1; s < lookbackSteps; s += 1) {
     const t = Math.min(timeSec, tStart + s * stepDt);
-    const target = computeRawBarsAtTime(t, barCount, envelope);
+    const target = computeRawBarsAtTime(t, barCount, envelope, gain);
     for (let i = 0; i < barCount; i += 1) {
       smoothed[i] = alpha * smoothed[i] + (1 - alpha) * target[i];
     }
   }
 
   return smoothed;
+}
+
+/**
+ * Evaluates both smoothed bar magnitudes and causal decaying peak caps for Mirror Pulse mode.
+ */
+export function evaluateWaveformWithPeaks(
+  timeSec: number,
+  smoothing: number,
+  barCount = 24,
+  envelope?: AudioEnvelopeData | null,
+  gain = 1.0,
+): { bars: number[]; peaks: number[] } {
+  const alpha = Math.max(0, Math.min(0.95, Number.isFinite(smoothing) ? smoothing : 0.72));
+  const lookbackSteps = 16;
+  const stepDt = 1 / 30;
+  const tStart = Math.max(0, timeSec - (lookbackSteps - 1) * stepDt);
+  const smoothed = computeRawBarsAtTime(tStart, barCount, envelope, gain);
+  const peaks = [...smoothed];
+
+  for (let s = 1; s < lookbackSteps; s += 1) {
+    const t = Math.min(timeSec, tStart + s * stepDt);
+    const target = computeRawBarsAtTime(t, barCount, envelope, gain);
+    for (let i = 0; i < barCount; i += 1) {
+      smoothed[i] =
+        alpha <= 0.01 ? target[i] : alpha * smoothed[i] + (1 - alpha) * target[i];
+      peaks[i] = Math.max(smoothed[i], peaks[i] * 0.935);
+    }
+  }
+
+  return { bars: smoothed, peaks };
 }
 
 function drawRoundedRectPath(
@@ -239,9 +305,27 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+    return `rgba(97, 222, 138, ${alpha})`;
+  }
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 /**
- * Renders the symmetric bottom safe-zone audio waveform bars onto the 9:16 canvas.
- * Positioned at y = 87.9% height so it stays inside the 80% IG safe zone and clears CTAs & watermarks.
+ * Renders the bottom safe-zone audio waveform layer onto the 9:16 canvas.
+ * Supports Symmetric Bars, Smooth Ribbon, and Mirror Pulse modes at y = 87.9%.
  */
 export function drawWaveformOverlayOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -255,11 +339,15 @@ export function drawWaveformOverlayOnCanvas(
 
   const sf = width / 1080;
   const barCount = 24;
-  const magnitudes = evaluateWaveformBars(
+  const style = config.style ?? 'symmetric-bars';
+  const gain = config.gain ?? 1.0;
+
+  const { bars: magnitudes, peaks } = evaluateWaveformWithPeaks(
     timeSec,
     config.smoothing,
     barCount,
     envelope,
+    gain,
   );
 
   const centerX = width * 0.5;
@@ -278,7 +366,7 @@ export function drawWaveformOverlayOnCanvas(
 
   // Subtle translucent acoustic plate for contrast across light/dark Reel themes
   drawRoundedRectPath(ctx, containerX, containerY, containerW, containerH, 16 * sf);
-  ctx.fillStyle = 'rgba(12, 16, 26, 0.56)';
+  ctx.fillStyle = 'rgba(12, 16, 26, 0.58)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.lineWidth = Math.max(1, 1.5 * sf);
@@ -286,19 +374,120 @@ export function drawWaveformOverlayOnCanvas(
 
   const startX = centerX - totalBarsW / 2;
   const barColor = config.color || '#61DE8A';
-  ctx.fillStyle = barColor;
   ctx.shadowColor = barColor;
   ctx.shadowBlur = 10 * sf;
 
-  for (let i = 0; i < barCount; i += 1) {
-    const mag = magnitudes[i];
-    const barH = Math.max(7 * sf, mag * maxBarHeight);
-    const bx = startX + i * (barWidth + barGap);
-    const by = centerY - barH / 2;
+  if (style === 'smooth-ribbon') {
+    const stepX = totalBarsW / (barCount - 1);
+    const halfMax = maxBarHeight * 0.52;
+    const ptsTop = magnitudes.map((mag, idx) => ({
+      x: startX + idx * stepX,
+      y: centerY - Math.max(3.5 * sf, mag * halfMax),
+    }));
+    const ptsBot = magnitudes.map((mag, idx) => ({
+      x: startX + idx * stepX,
+      y: centerY + Math.max(3.5 * sf, mag * halfMax),
+    }));
 
-    ctx.globalAlpha = 0.76 + mag * 0.24;
-    drawRoundedRectPath(ctx, bx, by, barWidth, barH, barWidth / 2);
+    ctx.beginPath();
+    ctx.moveTo(ptsTop[0].x, ptsTop[0].y);
+    for (let i = 0; i < ptsTop.length - 1; i += 1) {
+      const mx = (ptsTop[i].x + ptsTop[i + 1].x) / 2;
+      const my = (ptsTop[i].y + ptsTop[i + 1].y) / 2;
+      ctx.quadraticCurveTo(ptsTop[i].x, ptsTop[i].y, mx, my);
+    }
+    ctx.lineTo(ptsTop[ptsTop.length - 1].x, ptsTop[ptsTop.length - 1].y);
+    ctx.lineTo(ptsBot[ptsBot.length - 1].x, ptsBot[ptsBot.length - 1].y);
+    for (let i = ptsBot.length - 1; i > 0; i -= 1) {
+      const mx = (ptsBot[i].x + ptsBot[i - 1].x) / 2;
+      const my = (ptsBot[i].y + ptsBot[i - 1].y) / 2;
+      ctx.quadraticCurveTo(ptsBot[i].x, ptsBot[i].y, mx, my);
+    }
+    ctx.lineTo(ptsBot[0].x, ptsBot[0].y);
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(startX, 0, startX + totalBarsW, 0);
+    grad.addColorStop(0, hexToRgba(barColor, 0.34));
+    grad.addColorStop(0.5, hexToRgba(barColor, 0.86));
+    grad.addColorStop(1, hexToRgba(barColor, 0.34));
+    ctx.fillStyle = grad;
     ctx.fill();
+
+    ctx.strokeStyle = barColor;
+    ctx.lineWidth = Math.max(1.5, 2.2 * sf);
+    ctx.stroke();
+
+    // Fine horizon spine inside the ribbon
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.lineWidth = Math.max(1, 1.2 * sf);
+    ctx.beginPath();
+    ctx.moveTo(startX, centerY);
+    ctx.lineTo(startX + totalBarsW, centerY);
+    ctx.stroke();
+  } else if (style === 'mirror-pulse') {
+    const horizonGap = 3 * sf;
+    const halfMax = (maxBarHeight - horizonGap) * 0.48;
+
+    // Horizon line
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = Math.max(1, 1 * sf);
+    ctx.beginPath();
+    ctx.moveTo(startX, centerY);
+    ctx.lineTo(startX + totalBarsW, centerY);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = barColor;
+    for (let i = 0; i < barCount; i += 1) {
+      const mag = magnitudes[i];
+      const peakMag = peaks[i];
+      const bx = startX + i * (barWidth + barGap);
+      const armH = Math.max(3.5 * sf, mag * halfMax);
+      const peakOffset = Math.max(armH + 2 * sf, peakMag * halfMax);
+
+      ctx.globalAlpha = 0.72 + mag * 0.28;
+      // Top pulse arm
+      drawRoundedRectPath(
+        ctx,
+        bx,
+        centerY - horizonGap * 0.5 - armH,
+        barWidth,
+        armH,
+        barWidth * 0.42,
+      );
+      ctx.fill();
+      // Bottom mirrored arm
+      drawRoundedRectPath(
+        ctx,
+        bx,
+        centerY + horizonGap * 0.5,
+        barWidth,
+        armH,
+        barWidth * 0.42,
+      );
+      ctx.fill();
+
+      // Peak caps (top & bottom)
+      ctx.globalAlpha = 0.95;
+      const capH = Math.max(2, 2.6 * sf);
+      ctx.fillRect(bx, centerY - horizonGap * 0.5 - peakOffset - capH, barWidth, capH);
+      ctx.fillRect(bx, centerY + horizonGap * 0.5 + peakOffset, barWidth, capH);
+    }
+  } else {
+    ctx.fillStyle = barColor;
+    for (let i = 0; i < barCount; i += 1) {
+      const mag = magnitudes[i];
+      const barH = Math.max(7 * sf, mag * maxBarHeight);
+      const bx = startX + i * (barWidth + barGap);
+      const by = centerY - barH / 2;
+
+      ctx.globalAlpha = 0.76 + mag * 0.24;
+      drawRoundedRectPath(ctx, bx, by, barWidth, barH, barWidth / 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();
