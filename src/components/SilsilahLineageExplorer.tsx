@@ -26,6 +26,8 @@ import {
   Sparkles,
   Users,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -479,9 +481,15 @@ export function SilsilahLineageExplorer({
 
   const handleResetView = () => {
     const svgEl = svgRef.current;
+    const wrapEl = canvasWrapRef.current;
     const zoom = zoomBehaviorRef.current;
     if (!svgEl || !zoom) return;
-    const t = d3.zoomIdentity.translate(150, 290).scale(0.88);
+    const rect = wrapEl?.getBoundingClientRect();
+    const viewW = rect ? Math.max(320, rect.width) : 900;
+    const viewH = rect ? Math.max(320, rect.height) : 600;
+    const tx = Math.max(120, Math.min(200, viewW * 0.18));
+    const ty = viewH / 2;
+    const t = d3.zoomIdentity.translate(tx, ty).scale(0.88);
     d3.select(svgEl)
       .transition()
       .duration(prefersReducedMotion ? 0 : 220)
@@ -1179,6 +1187,78 @@ export function SilsilahLineageExplorer({
                 </g>
               </g>
             </svg>
+          )}
+
+          {/* Floating Canvas Zoom & Reset-Pan Controls (Touch & Desktop Accessible) */}
+          {hasResults && (
+            <motion.div
+              role="toolbar"
+              aria-label="Canvas zoom and pan controls"
+              data-node-interactive="true"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={
+                prefersReducedMotion
+                  ? REDUCED_FADE_TRANSITION
+                  : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
+              }
+              className="absolute right-3 bottom-3 z-20 flex flex-col items-center gap-1 rounded-xl border border-[#E5E3DC] bg-white/92 p-1.5 shadow-md backdrop-blur-md sm:right-4 sm:bottom-4 dark:border-[#2F2F2C] dark:bg-[#1B1B19]/92"
+            >
+              <button
+                type="button"
+                onClick={() => handleZoomBy(1.22)}
+                disabled={zoomTransform.k >= 2.09}
+                aria-label="Zoom in on lineage tree"
+                title="Zoom in"
+                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg text-[#18181B] transition hover:bg-[#F3F1EC] hover:text-[#0F766E] focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:w-10 dark:text-[#F4F3EE] dark:hover:bg-[#2A2A26] dark:hover:text-[#34D399] dark:focus-visible:ring-[#34D399]"
+              >
+                <ZoomIn className="h-4.5 w-4.5" />
+              </button>
+
+              <span
+                aria-live="polite"
+                aria-label={`Current zoom ${Math.round(zoomTransform.k * 100)} percent`}
+                className="select-none font-code text-[10px] font-semibold tabular-nums text-[#6B6A65] dark:text-[#A1A09A]"
+              >
+                {Math.round(zoomTransform.k * 100)}%
+              </span>
+
+              <button
+                type="button"
+                onClick={() => handleZoomBy(0.82)}
+                disabled={zoomTransform.k <= 0.39}
+                aria-label="Zoom out on lineage tree"
+                title="Zoom out"
+                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg text-[#18181B] transition hover:bg-[#F3F1EC] hover:text-[#0F766E] focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40 sm:h-10 sm:w-10 dark:text-[#F4F3EE] dark:hover:bg-[#2A2A26] dark:hover:text-[#34D399] dark:focus-visible:ring-[#34D399]"
+              >
+                <ZoomOut className="h-4.5 w-4.5" />
+              </button>
+
+              <div
+                aria-hidden="true"
+                className="my-0.5 h-px w-6 bg-[#E5E3DC] dark:bg-[#2F2F2C]"
+              />
+
+              <button
+                type="button"
+                onClick={handleFitToView}
+                aria-label="Fit lineage tree to viewport"
+                title="Fit to view"
+                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg text-[#52524E] transition hover:bg-[#F3F1EC] hover:text-[#0F766E] focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none sm:h-10 sm:w-10 dark:text-[#A1A09A] dark:hover:bg-[#2A2A26] dark:hover:text-[#34D399] dark:focus-visible:ring-[#34D399]"
+              >
+                <Maximize2 className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetView}
+                aria-label="Reset pan and zoom"
+                title="Reset pan & zoom"
+                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg text-[#52524E] transition hover:bg-[#F3F1EC] hover:text-[#0F766E] focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none sm:h-10 sm:w-10 dark:text-[#A1A09A] dark:hover:bg-[#2A2A26] dark:hover:text-[#34D399] dark:focus-visible:ring-[#34D399]"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            </motion.div>
           )}
         </div>
 
