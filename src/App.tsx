@@ -19,6 +19,7 @@ import { LiveAndChatView } from './components/LiveAndChatView';
 import { MediaLabView } from './components/MediaLabView';
 import { QAChecklistModal } from './components/QAChecklistModal';
 import { RightInspector } from './components/RightInspector';
+import { SilsilahLineageExplorer } from './components/SilsilahLineageExplorer';
 import { SplitScreenStudio } from './components/SplitScreenStudio';
 import { StudioHeader } from './components/StudioHeader';
 import { StudioSidebar, type AppNavTab } from './components/StudioSidebar';
@@ -916,7 +917,18 @@ export default function App() {
           ffmpegAvailable={ffmpegAvailable}
           onOpenCloudReels={() => setCloudReelsOpen(true)}
           onOpenAudit={() => setQaOpen(true)}
+          onOpenLineage={() => setActiveNav('lineage')}
         />
+      )}
+
+      {activeNav === 'lineage' && (
+        <main className="flex-1 min-h-0">
+          <SilsilahLineageExplorer
+            firebaseUser={firebaseUser}
+            onForkToEditor={() => setActiveNav('editor')}
+            onOpenCloudReels={() => setCloudReelsOpen(true)}
+          />
+        </main>
       )}
 
       {activeNav === 'medialab' && (

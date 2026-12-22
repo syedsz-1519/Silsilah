@@ -64,6 +64,7 @@ interface ReelConfiguratorSidebarProps {
   captions?: CaptionCue[];
   currentTimeSec?: number;
   onSeekTime?: (sec: number) => void;
+  onOpenLineage?: () => void;
 }
 
 const FEATURED_TEMPLATE_IDS = [
@@ -86,6 +87,7 @@ export function ReelConfiguratorSidebar({
   captions = [],
   currentTimeSec = 0,
   onSeekTime,
+  onOpenLineage,
 }: ReelConfiguratorSidebarProps) {
   const {
     configuratorTab,
@@ -1880,6 +1882,16 @@ export function ReelConfiguratorSidebar({
                   <span>Publish Chain</span>
                 </button>
               </div>
+              {onOpenLineage && (
+                <button
+                  type="button"
+                  onClick={onOpenLineage}
+                  className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#3953BD]/35 bg-[#3953BD]/10 px-3 py-1.5 text-[11px] font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/15 whitespace-nowrap dark:border-[#B9C3FF]/35 dark:bg-[#B9C3FF]/10 dark:text-[#B9C3FF] dark:hover:bg-[#B9C3FF]/15"
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                  <span>Explore Lineage Tree</span>
+                </button>
+              )}
             </section>
 
             {/* Primary Generate / Download CTA */}

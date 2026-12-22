@@ -57,6 +57,7 @@ interface SplitScreenStudioProps {
   ffmpegAvailable: boolean;
   onOpenCloudReels: () => void;
   onOpenAudit?: () => void;
+  onOpenLineage?: () => void;
 }
 
 const DEFAULT_STYLESHEET: VideoStylesheetConfig = {
@@ -84,6 +85,7 @@ export function SplitScreenStudio({
   ffmpegAvailable,
   onOpenCloudReels,
   onOpenAudit,
+  onOpenLineage,
 }: SplitScreenStudioProps) {
   const {
     prompt,
@@ -700,6 +702,7 @@ export function SplitScreenStudio({
           captions={captions}
           currentTimeSec={committedFrame / fps}
           onSeekTime={handleSeekTime}
+          onOpenLineage={onOpenLineage}
         />
       </div>
 

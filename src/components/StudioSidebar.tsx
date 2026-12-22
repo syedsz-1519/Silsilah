@@ -3,6 +3,7 @@ import {
   Box,
   Cloud,
   Film,
+  GitBranch,
   Grid,
   Home,
   Menu,
@@ -26,6 +27,7 @@ export type AppNavTab =
   | 'home'
   | 'templates'
   | 'editor'
+  | 'lineage'
   | 'medialab'
   | 'worlds'
   | 'livechat'
@@ -56,6 +58,7 @@ const NAV_ITEMS: {
   { id: 'home', label: 'Home', icon: Home },
   { id: 'templates', label: 'Templates', icon: Grid },
   { id: 'editor', label: 'Reel Studio', icon: PenTool },
+  { id: 'lineage', label: 'Lineage', icon: GitBranch },
   { id: 'medialab', label: 'AI Media Lab', icon: Film },
   { id: 'worlds', label: '3D & Genie 4', icon: Box },
   { id: 'livechat', label: 'Live & Chat', icon: MessageSquare },
