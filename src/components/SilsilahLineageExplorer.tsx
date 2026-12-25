@@ -864,6 +864,35 @@ export function SilsilahLineageExplorer({
     }
   };
 
+  const handleExportPdfReport = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const reportTree = applyVerifiedOverridesToTree(fullTree, localVerifiedOverrides);
+      const res = await exportIsnadPdfReport({
+        reportTitle: projectName,
+        headline,
+        lineage,
+        citation,
+        treeRoot: reportTree,
+        activeNode: selectedNode,
+      });
+      addToast({
+        kind: 'success',
+        title: 'PDF Isnad Report Exported',
+        message: `${res.pageCount} page${res.pageCount === 1 ? '' : 's'} · ${res.nodeCount} nodes saved as ${res.filename}`,
+      });
+    } catch {
+      addToast({
+        kind: 'error',
+        title: 'PDF Export Failed',
+        message: 'Could not generate the formatted Isnad report PDF.',
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   const allCollapsibleIds = useMemo(() => collectCollapsibleIds(fullTree), [fullTree]);
   const allCollapsed =
     allCollapsibleIds.length > 0 &&
@@ -1659,6 +1688,25 @@ export function SilsilahLineageExplorer({
                     <>
                       <Copy className="h-3.5 w-3.5" />
                       <span>Copy Shareable Chain Link</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={() => void handleExportPdfReport()}
+                  className="flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-4 py-2 text-xs font-medium text-[#18181B] transition hover:border-[#0F766E] hover:text-[#0F766E] disabled:cursor-wait disabled:opacity-60 dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE] dark:hover:border-[#34D399] dark:hover:text-[#34D399]"
+                >
+                  {isExportingPdf ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Generating Official PDF...</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileDown className="h-3.5 w-3.5" />
+                      <span>Export Official PDF Report</span>
                     </>
                   )}
                 </button>
