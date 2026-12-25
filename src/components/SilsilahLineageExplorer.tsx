@@ -10,6 +10,7 @@ import {
   Cloud,
   Copy,
   ExternalLink,
+  FileDown,
   Film,
   GitBranch,
   GitFork,
@@ -39,6 +40,7 @@ import {
   type FormEvent,
 } from 'react';
 import { GSAP_PRESET_TEMPLATES } from '../data/gsapTemplates';
+import { exportIsnadPdfReport } from '../engine/isnadPdfExporter';
 import {
   buildSilsilahTree,
   collectCollapsibleIds,
@@ -55,7 +57,7 @@ import {
   type CloudReelRecord,
   type SharedChainRecord,
 } from '../lib/firestoreReels';
-import { CRISP_SPRING_ENTER, REDUCED_FADE_TRANSITION } from '../lib/motionPresets';
+import { REDUCED_FADE_TRANSITION } from '../lib/motionPresets';
 import { useReelStore, type CitationSourceType } from '../store/useReelStore';
 
 interface SilsilahLineageExplorerProps {
@@ -68,6 +70,61 @@ const NODE_WIDTH = 224;
 const NODE_HEIGHT = 82;
 const TREE_VERTICAL_GAP = 114;
 const TREE_HORIZONTAL_GAP = 286;
+
+const SUBTREE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 320,
+  damping: 28,
+  mass: 0.9,
+};
+
+const SUBTREE_LINK_SPRING = {
+  type: 'spring' as const,
+  stiffness: 300,
+  damping: 30,
+  mass: 0.85,
+};
+
+const HANDLE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 460,
+  damping: 26,
+};
+
+function makePointLinkPath(x: number, y: number): string {
+  return `M${x},${y}C${x},${y},${x},${y},${x},${y}`;
+}
+
+function applyVerifiedOverridesToTree(
+  node: LineageNodeDatum,
+  overrides: Record<
+    string,
+    {
+      status: 'verified' | 'warning';
+      gradingLabel?: string;
+      arabicText?: string;
+      translationSnippet?: string;
+      sourceUrl?: string;
+    }
+  >,
+): LineageNodeDatum {
+  const override = overrides[node.id];
+  const children = node.children?.map((child) =>
+    applyVerifiedOverridesToTree(child, overrides),
+  );
+  if (!override) {
+    return children ? { ...node, children } : node;
+  }
+  return {
+    ...node,
+    verificationStatus: override.status,
+    gradingLabel: override.gradingLabel ?? node.gradingLabel,
+    arabicText: override.arabicText ?? node.arabicText,
+    translationSnippet: override.translationSnippet ?? node.translationSnippet,
+    sourceUrl: override.sourceUrl ?? node.sourceUrl,
+    ...(children ? { children } : {}),
+  };
+}
 
 const FILTER_TABS: readonly { id: LineageFilterId; label: string }[] = [
   { id: 'all', label: 'All Nodes' },
@@ -236,10 +293,14 @@ export function SilsilahLineageExplorer({
     >
   >({});
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const prevNodePosRef = useRef<Map<string, { left: number; top: number }>>(new Map());
+  const lastAnchorPosRef = useRef<{ left: number; top: number } | null>(null);
+  const hasMountedTreeRef = useRef<boolean>(false);
   const [zoomTransform, setZoomTransform] = useState<{ x: number; y: number; k: number }>({
     x: 68,
     y: 260,
@@ -349,6 +410,21 @@ export function SilsilahLineageExplorer({
         hasResults: resultsExist,
       };
     }, [collapsedIds, filter, filteredTree, searchQuery]);
+
+  // Snapshot committed node coordinates so subsequent subtree expansions bloom from their parent
+  useEffect(() => {
+    const nextMap = new Map<string, { left: number; top: number }>();
+    for (const pt of layoutNodes) {
+      nextMap.set(pt.data.id, {
+        left: pt.y - NODE_WIDTH / 2,
+        top: pt.x - NODE_HEIGHT / 2,
+      });
+    }
+    prevNodePosRef.current = nextMap;
+    if (layoutNodes.length > 0) {
+      hasMountedTreeRef.current = true;
+    }
+  }, [layoutNodes]);
 
   // Precompute horizontal cubic Bezier path generator via d3.linkHorizontal
   const linkPathGenerator = useMemo(
@@ -497,6 +573,10 @@ export function SilsilahLineageExplorer({
   };
 
   const handleToggleCollapse = (nodeId: string) => {
+    const anchorPos = prevNodePosRef.current.get(nodeId);
+    if (anchorPos) {
+      lastAnchorPosRef.current = anchorPos;
+    }
     setCollapsedIds((prev) => {
       const next = new Set(prev);
       if (next.has(nodeId)) next.delete(nodeId);
@@ -506,10 +586,18 @@ export function SilsilahLineageExplorer({
   };
 
   const handleExpandAll = () => {
+    const rootPos = prevNodePosRef.current.get(fullTree.id);
+    if (rootPos) {
+      lastAnchorPosRef.current = rootPos;
+    }
     setCollapsedIds(new Set());
   };
 
   const handleCollapseBranches = () => {
+    const rootPos = prevNodePosRef.current.get(fullTree.id);
+    if (rootPos) {
+      lastAnchorPosRef.current = rootPos;
+    }
     const ids = collectCollapsibleIds(fullTree);
     setCollapsedIds(new Set(ids));
   };
@@ -747,6 +835,35 @@ export function SilsilahLineageExplorer({
     }
   };
 
+  const handleExportPdfReport = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const reportTree = applyVerifiedOverridesToTree(fullTree, localVerifiedOverrides);
+      const res = await exportIsnadPdfReport({
+        reportTitle: projectName,
+        headline,
+        lineage,
+        citation,
+        treeRoot: reportTree,
+        activeNode: selectedNode,
+      });
+      addToast({
+        kind: 'success',
+        title: 'PDF Isnad Report Exported',
+        message: `${res.pageCount} page${res.pageCount === 1 ? '' : 's'} · ${res.nodeCount} nodes saved as ${res.filename}`,
+      });
+    } catch {
+      addToast({
+        kind: 'error',
+        title: 'PDF Export Failed',
+        message: 'Could not generate the formatted Isnad report PDF.',
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   const allCollapsibleIds = useMemo(() => collectCollapsibleIds(fullTree), [fullTree]);
   const allCollapsed =
     allCollapsibleIds.length > 0 &&
@@ -826,6 +943,20 @@ export function SilsilahLineageExplorer({
                 <span>Sign In to Sync</span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={() => void handleExportPdfReport()}
+              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0D655E] focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none whitespace-nowrap shrink-0 disabled:cursor-wait disabled:opacity-60 dark:bg-[#10B981] dark:text-[#042F2E] dark:hover:bg-[#34D399]"
+            >
+              {isExportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileDown className="h-3.5 w-3.5" />
+              )}
+              <span>{isExportingPdf ? 'Generating PDF...' : 'Export PDF Report'}</span>
+            </button>
           </div>
         </div>
 
@@ -1003,50 +1134,73 @@ export function SilsilahLineageExplorer({
               <g
                 transform={`translate(${zoomTransform.x}, ${zoomTransform.y}) scale(${zoomTransform.k})`}
               >
-                {/* D3 Cubic Bezier Links */}
+                {/* D3 Cubic Bezier Links with Spring Expand/Collapse */}
                 <g aria-hidden="true">
-                  {layoutLinks.map((link) => {
-                    const sourceId = link.source.data.id;
-                    const targetId = link.target.data.id;
-                    const isHighlighted =
-                      activeHighlightPath.has(sourceId) &&
-                      activeHighlightPath.has(targetId);
-                    const isTemplateEdge = link.target.data.nodeType === 'template';
-                    const isActiveReelEdge = link.target.data.nodeType === 'reel';
-                    const pathD = linkPathGenerator(link) ?? '';
+                  <AnimatePresence initial={false}>
+                    {layoutLinks.map((link) => {
+                      const sourceId = link.source.data.id;
+                      const targetId = link.target.data.id;
+                      const isHighlighted =
+                        activeHighlightPath.has(sourceId) &&
+                        activeHighlightPath.has(targetId);
+                      const isTemplateEdge = link.target.data.nodeType === 'template';
+                      const isActiveReelEdge = link.target.data.nodeType === 'reel';
+                      const pathD = linkPathGenerator(link) ?? '';
+                      const prevSource = prevNodePosRef.current.get(sourceId);
+                      const originPortX = prevSource
+                        ? prevSource.left + NODE_WIDTH / 2
+                        : link.source.y;
+                      const originPortY = prevSource
+                        ? prevSource.top + NODE_HEIGHT / 2
+                        : link.source.x;
+                      const collapsedOriginD = makePointLinkPath(originPortX, originPortY);
 
-                    const strokeClass = isHighlighted
-                      ? isTemplateEdge
-                        ? 'stroke-[#3953BD] dark:stroke-[#B9C3FF]'
-                        : isActiveReelEdge
-                          ? 'stroke-[#8A6A00] dark:stroke-[#E5C457]'
-                          : 'stroke-[#0F766E] dark:stroke-[#34D399]'
-                      : 'stroke-[#C9C5BC] dark:stroke-[#3A3A35]';
+                      const strokeClass = isHighlighted
+                        ? isTemplateEdge
+                          ? 'stroke-[#3953BD] dark:stroke-[#B9C3FF]'
+                          : isActiveReelEdge
+                            ? 'stroke-[#8A6A00] dark:stroke-[#E5C457]'
+                            : 'stroke-[#0F766E] dark:stroke-[#34D399]'
+                        : 'stroke-[#C9C5BC] dark:stroke-[#3A3A35]';
 
-                    return (
-                      <motion.path
-                        key={`${sourceId}->${targetId}`}
-                        d={pathD}
-                        fill="none"
-                        strokeLinecap="round"
-                        initial={{ opacity: 0, pathLength: prefersReducedMotion ? 1 : 0.2 }}
-                        animate={{
-                          opacity: isHighlighted ? 1 : 0.72,
-                          pathLength: 1,
-                          strokeWidth: isHighlighted ? 2.4 : 1.5,
-                        }}
-                        transition={
-                          prefersReducedMotion
-                            ? REDUCED_FADE_TRANSITION
-                            : { duration: 0.34, ease: [0.16, 1, 0.3, 1] }
-                        }
-                        className={`transition-colors duration-200 ${strokeClass}`}
-                      />
-                    );
-                  })}
+                      return (
+                        <motion.path
+                          key={`${sourceId}->${targetId}`}
+                          fill="none"
+                          strokeLinecap="round"
+                          initial={
+                            prefersReducedMotion
+                              ? { opacity: 0, d: pathD, pathLength: 1 }
+                              : { opacity: 0, d: collapsedOriginD, pathLength: 0 }
+                          }
+                          animate={{
+                            d: pathD,
+                            opacity: isHighlighted ? 1 : 0.72,
+                            pathLength: 1,
+                            strokeWidth: isHighlighted ? 2.4 : 1.5,
+                          }}
+                          exit={
+                            prefersReducedMotion
+                              ? { opacity: 0 }
+                              : {
+                                  opacity: 0,
+                                  d: makePointLinkPath(link.source.y, link.source.x),
+                                  pathLength: 0,
+                                }
+                          }
+                          transition={
+                            prefersReducedMotion
+                              ? REDUCED_FADE_TRANSITION
+                              : SUBTREE_LINK_SPRING
+                          }
+                          className={`transition-colors duration-200 ${strokeClass}`}
+                        />
+                      );
+                    })}
+                  </AnimatePresence>
                 </g>
 
-                {/* Framer Motion Animated Interactive Tree Nodes */}
+                {/* Framer Motion Spring-Physics Interactive Tree Nodes */}
                 <g>
                   <AnimatePresence initial={true}>
                     {layoutNodes.map((pt) => {
@@ -1067,6 +1221,24 @@ export function SilsilahLineageExplorer({
 
                       const nodeLeft = pt.y - NODE_WIDTH / 2;
                       const nodeTop = pt.x - NODE_HEIGHT / 2;
+                      const parentPrevPos = pt.parent
+                        ? prevNodePosRef.current.get(pt.parent.data.id)
+                        : undefined;
+                      const originLeft = pt.parent
+                        ? (parentPrevPos?.left ?? pt.parent.y - NODE_WIDTH / 2)
+                        : (lastAnchorPosRef.current?.left ?? nodeLeft - 22);
+                      const originTop = pt.parent
+                        ? (parentPrevPos?.top ?? pt.parent.x - NODE_HEIGHT / 2)
+                        : (lastAnchorPosRef.current?.top ?? nodeTop);
+                      const exitLeft = pt.parent
+                        ? pt.parent.y - NODE_WIDTH / 2
+                        : originLeft;
+                      const exitTop = pt.parent
+                        ? pt.parent.x - NODE_HEIGHT / 2
+                        : originTop;
+                      const entranceDelay = hasMountedTreeRef.current
+                        ? 0
+                        : Math.min(0.22, pt.depth * 0.04);
 
                       return (
                         <motion.g
@@ -1077,28 +1249,34 @@ export function SilsilahLineageExplorer({
                               ? { opacity: 0, x: nodeLeft, y: nodeTop }
                               : {
                                   opacity: 0,
-                                  x: nodeLeft - 22,
-                                  y: nodeTop,
-                                  scale: 0.92,
+                                  x: originLeft,
+                                  y: originTop,
+                                  scale: 0.65,
                                 }
                           }
                           animate={{
                             opacity: 1,
                             x: nodeLeft,
                             y: nodeTop,
-                            scale: isHovered ? 1.03 : 1,
+                            scale: isHovered ? 1.035 : 1,
                           }}
                           exit={
                             prefersReducedMotion
                               ? { opacity: 0 }
-                              : { opacity: 0, scale: 0.88 }
+                              : {
+                                  opacity: 0,
+                                  x: exitLeft,
+                                  y: exitTop,
+                                  scale: 0.7,
+                                }
                           }
                           transition={
                             prefersReducedMotion
                               ? REDUCED_FADE_TRANSITION
                               : {
-                                  ...CRISP_SPRING_ENTER,
-                                  delay: Math.min(0.24, pt.depth * 0.045),
+                                  ...SUBTREE_SPRING,
+                                  delay: entranceDelay,
+                                  opacity: { duration: 0.22, delay: entranceDelay },
                                 }
                           }
                           style={{ transformOrigin: `${NODE_WIDTH / 2}px ${NODE_HEIGHT / 2}px` }}
@@ -1157,8 +1335,11 @@ export function SilsilahLineageExplorer({
 
                               {/* Branch Collapse / Expand Handle */}
                               {hasRawChildren && (
-                                <button
+                                <motion.button
                                   type="button"
+                                  whileHover={prefersReducedMotion ? undefined : { scale: 1.12 }}
+                                  whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                                  transition={prefersReducedMotion ? REDUCED_FADE_TRANSITION : HANDLE_SPRING}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleToggleCollapse(d.id);
@@ -1173,10 +1354,10 @@ export function SilsilahLineageExplorer({
                                       ? `Expand ${hiddenCount} nested nodes`
                                       : `Collapse ${visibleChildCount} nested nodes`
                                   }
-                                  className="absolute top-1/2 -right-3 flex h-6 min-w-[24px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-[#D5D1C8] bg-[#FAF9F5] px-1 font-code text-[10px] font-semibold tabular-nums text-[#52524E] shadow-2xs transition hover:border-[#0F766E] hover:text-[#0F766E] dark:border-[#3E3E38] dark:bg-[#232320] dark:text-[#D1CFC7] dark:hover:border-[#34D399] dark:hover:text-[#34D399]"
+                                  className="absolute top-1/2 -right-3 flex h-6 min-w-[24px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-[#D5D1C8] bg-[#FAF9F5] px-1 font-code text-[10px] font-semibold tabular-nums text-[#52524E] shadow-2xs transition-colors hover:border-[#0F766E] hover:text-[#0F766E] focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none dark:border-[#3E3E38] dark:bg-[#232320] dark:text-[#D1CFC7] dark:hover:border-[#34D399] dark:hover:text-[#34D399]"
                                 >
                                   {isCollapsed ? `+${hiddenCount}` : '−'}
-                                </button>
+                                </motion.button>
                               )}
                             </div>
                           </foreignObject>
@@ -1478,6 +1659,25 @@ export function SilsilahLineageExplorer({
                     <>
                       <Copy className="h-3.5 w-3.5" />
                       <span>Copy Shareable Chain Link</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={() => void handleExportPdfReport()}
+                  className="flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-4 py-2 text-xs font-medium text-[#18181B] transition hover:border-[#0F766E] hover:text-[#0F766E] disabled:cursor-wait disabled:opacity-60 dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE] dark:hover:border-[#34D399] dark:hover:text-[#34D399]"
+                >
+                  {isExportingPdf ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Generating Official PDF...</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileDown className="h-3.5 w-3.5" />
+                      <span>Export Official PDF Report</span>
                     </>
                   )}
                 </button>
