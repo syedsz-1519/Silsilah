@@ -1,12 +1,19 @@
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
+  Check,
   Cloud,
+  Copy,
+  ExternalLink,
   FolderOpen,
+  Globe2,
   LogIn,
   LogOut,
   Plus,
+  QrCode,
   RefreshCw,
   Save,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -16,9 +23,13 @@ import { signInWithGoogle, signOutUser } from '../lib/firebase';
 import {
   deleteCloudReel,
   listCloudReels,
+  listPublishedChains,
   saveCloudReel,
+  unpublishSharedChain,
   type CloudReelRecord,
+  type PublishedChainIndexRecord,
 } from '../lib/firestoreReels';
+import { buildPublicChainUrl, formatShortDate } from '../lib/shareLinks';
 import { useReelStore } from '../store/useReelStore';
 
 interface CloudReelsDrawerProps {
@@ -33,6 +44,9 @@ interface CloudReelsDrawerProps {
   currentDurationSec: number;
   currentData: GSAPTemplateData;
   onLoadCloudReel: (record: CloudReelRecord) => void;
+  onOpenPublicChain?: (chainId: string) => void;
+  onShowChainQr?: (chainId: string, title: string) => void;
+  onPublishNew?: () => void;
 }
 
 export function CloudReelsDrawer({
@@ -47,12 +61,21 @@ export function CloudReelsDrawer({
   currentDurationSec,
   currentData,
   onLoadCloudReel,
+  onOpenPublicChain,
+  onShowChainQr,
+  onPublishNew,
 }: CloudReelsDrawerProps) {
+  const [drawerTab, setDrawerTab] = useState<'reels' | 'published'>('reels');
   const [titleInput, setTitleInput] = useState(currentPresetName);
   const [reels, setReels] = useState<CloudReelRecord[]>([]);
+  const [publishedLinks, setPublishedLinks] = useState<PublishedChainIndexRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingPublished, setLoadingPublished] = useState(false);
   const [saving, setSaving] = useState(false);
   const [activeReelId, setActiveReelId] = useState<string | null>(null);
+  const [confirmUnpublishId, setConfirmUnpublishId] = useState<string | null>(null);
+  const [unpublishingId, setUnpublishingId] = useState<string | null>(null);
+  const [copiedChainId, setCopiedChainId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
@@ -75,9 +98,25 @@ export function CloudReelsDrawer({
     }
   };
 
+  const loadPublishedList = async (uid: string) => {
+    setLoadingPublished(true);
+    setErrorMsg(null);
+    try {
+      const rows = await listPublishedChains(uid);
+      setPublishedLinks(rows);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to load published links.',
+      );
+    } finally {
+      setLoadingPublished(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen || !authReady || !user) return;
     void loadList(user.uid);
+    void loadPublishedList(user.uid);
   }, [isOpen, authReady, user]);
 
   if (!isOpen) return null;
@@ -99,7 +138,9 @@ export function CloudReelsDrawer({
     try {
       await signOutUser();
       setReels([]);
+      setPublishedLinks([]);
       setActiveReelId(null);
+      setConfirmUnpublishId(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign out failed.');
     }
@@ -157,6 +198,35 @@ export function CloudReelsDrawer({
       setReels((prev) => prev.filter((r) => r.id !== reelId));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Delete failed.');
+    }
+  };
+
+  const handleCopyPublishedUrl = async (chainId: string) => {
+    const url = buildPublicChainUrl(chainId);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedChainId(chainId);
+      setNoticeMsg('Copied public share link.');
+      window.setTimeout(() => setCopiedChainId(null), 1800);
+    } catch {
+      setNoticeMsg(url);
+    }
+  };
+
+  const handleUnpublish = async (chainId: string, title: string) => {
+    if (!user) return;
+    setUnpublishingId(chainId);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      await unpublishSharedChain(user.uid, chainId);
+      setPublishedLinks((prev) => prev.filter((item) => item.chainId !== chainId));
+      setConfirmUnpublishId(null);
+      setNoticeMsg(`Unpublished "${title}".`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to unpublish link.');
+    } finally {
+      setUnpublishingId(null);
     }
   };
 
@@ -253,6 +323,42 @@ export function CloudReelsDrawer({
                 </button>
               </div>
 
+              {/* Drawer Mode Switcher */}
+              <div
+                role="tablist"
+                aria-label="Cloud Reels sections"
+                className="grid grid-cols-2 gap-1 rounded-lg border border-[#C5C5D5] bg-[#EEEDF6] p-1 dark:border-[#444653] dark:bg-[#1E1F26]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'reels'}
+                  onClick={() => setDrawerTab('reels')}
+                  className={`min-h-[32px] cursor-pointer rounded-md px-3 text-xs font-semibold transition whitespace-nowrap ${
+                    drawerTab === 'reels'
+                      ? 'bg-white text-[#1A1B22] shadow-2xs dark:bg-[#292931] dark:text-[#E3E1EB]'
+                      : 'text-[#444653] hover:text-[#1A1B22] dark:text-[#C5C5D5] dark:hover:text-[#E3E1EB]'
+                  }`}
+                >
+                  Saved Reels ({reels.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'published'}
+                  onClick={() => setDrawerTab('published')}
+                  className={`min-h-[32px] cursor-pointer rounded-md px-3 text-xs font-semibold transition whitespace-nowrap ${
+                    drawerTab === 'published'
+                      ? 'bg-white text-[#1A1B22] shadow-2xs dark:bg-[#292931] dark:text-[#E3E1EB]'
+                      : 'text-[#444653] hover:text-[#1A1B22] dark:text-[#C5C5D5] dark:hover:text-[#E3E1EB]'
+                  }`}
+                >
+                  Published Links ({publishedLinks.length})
+                </button>
+              </div>
+
+              {drawerTab === 'reels' ? (
+                <>
               {/* Save Current Reel */}
               <div className="rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-4 dark:border-[#444653] dark:bg-[#1A1B22]">
                 <label
@@ -389,6 +495,180 @@ export function CloudReelsDrawer({
                   </div>
                 )}
               </div>
+                </>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[#1A1B22] dark:text-[#E3E1EB]">
+                      Your Public Reel &amp; Isnad Pages
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void loadPublishedList(user.uid)}
+                        disabled={loadingPublished}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#3953BD] hover:underline dark:text-[#B9C3FF]"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${loadingPublished ? 'animate-spin' : ''}`}
+                        />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {onPublishNew && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onPublishNew();
+                      }}
+                      className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#0D655E] dark:bg-[#10B981] dark:text-[#042F2E]"
+                    >
+                      <Globe2 className="h-3.5 w-3.5" />
+                      <span>Publish Active Reel Page</span>
+                    </button>
+                  )}
+
+                  {loadingPublished && publishedLinks.length === 0 ? (
+                    <p className="rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-4 text-xs text-[#444653] dark:border-[#444653] dark:bg-[#1A1B22] dark:text-[#C5C5D5]">
+                      Fetching published links...
+                    </p>
+                  ) : publishedLinks.length === 0 ? (
+                    <p className="rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-4 text-xs leading-relaxed text-[#444653] dark:border-[#444653] dark:bg-[#1A1B22] dark:text-[#C5C5D5]">
+                      No published links yet. Publish any reel to get a permanent
+                      shareable page, QR code, and embed snippet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {publishedLinks.map((item) => {
+                        const isConfirming = confirmUnpublishId === item.chainId;
+                        return (
+                          <div
+                            key={item.chainId}
+                            className="space-y-2.5 rounded-xl border border-[#C5C5D5] bg-[#F4F2FC] p-3.5 dark:border-[#444653] dark:bg-[#1A1B22]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="truncate text-xs font-bold text-[#1A1B22] dark:text-[#E3E1EB]">
+                                  {item.title}
+                                </p>
+                                <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold">
+                                  {item.citationStatus === 'verified' ? (
+                                    <>
+                                      <ShieldCheck className="h-3 w-3 text-[#0F766E] dark:text-[#34D399]" />
+                                      <span className="text-[#0F766E] dark:text-[#34D399]">
+                                        Verified
+                                      </span>
+                                    </>
+                                  ) : item.citationStatus === 'warning' ? (
+                                    <>
+                                      <AlertTriangle className="h-3 w-3 text-amber-600 dark:text-amber-300" />
+                                      <span className="text-amber-700 dark:text-amber-300">
+                                        Review
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="text-[#6B6A65] dark:text-[#A1A09A]">
+                                      Unchecked
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 font-code text-[10px] tabular-nums text-[#444653] dark:text-[#C5C3BC]">
+                                {item.durationSec}s · {formatShortDate(item.createdAtMs)}
+                                {item.citationRef ? ` · ${item.citationRef}` : ''}
+                              </p>
+                            </div>
+
+                            {isConfirming ? (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-300">
+                                <span>Unpublish this link?</span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={unpublishingId === item.chainId}
+                                    onClick={() =>
+                                      void handleUnpublish(item.chainId, item.title)
+                                    }
+                                    className="cursor-pointer rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                  >
+                                    {unpublishingId === item.chainId
+                                      ? 'Removing...'
+                                      : 'Confirm'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmUnpublishId(null)}
+                                    className="cursor-pointer rounded-md border border-[#C5C5D5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1A1B22] dark:border-[#444653] dark:bg-[#121319] dark:text-[#E3E1EB]"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {onOpenPublicChain && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onClose();
+                                      onOpenPublicChain(item.chainId);
+                                    }}
+                                    className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md bg-[#0F766E] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0D655E] dark:bg-[#10B981] dark:text-[#042F2E]"
+                                  >
+                                    <ExternalLink className="h-3 w-3" />
+                                    <span>Open</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyPublishedUrl(item.chainId)}
+                                  className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md border border-[#C5C5D5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1A1B22] hover:bg-[#E3E1EB] dark:border-[#444653] dark:bg-[#121319] dark:text-[#E3E1EB]"
+                                >
+                                  {copiedChainId === item.chainId ? (
+                                    <>
+                                      <Check className="h-3 w-3 text-[#0F766E] dark:text-[#34D399]" />
+                                      <span>Copied</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-3 w-3" />
+                                      <span>Copy</span>
+                                    </>
+                                  )}
+                                </button>
+                                {onShowChainQr && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onClose();
+                                      onShowChainQr(item.chainId, item.title);
+                                    }}
+                                    className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md border border-[#C5C5D5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1A1B22] hover:bg-[#E3E1EB] dark:border-[#444653] dark:bg-[#121319] dark:text-[#E3E1EB]"
+                                  >
+                                    <QrCode className="h-3 w-3" />
+                                    <span>QR</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmUnpublishId(item.chainId)}
+                                  aria-label={`Unpublish ${item.title}`}
+                                  className="ml-auto inline-flex min-h-[30px] cursor-pointer items-center justify-center rounded-md border border-[#C5C5D5] px-2 py-1 text-[#BA1A1A] hover:bg-[#BA1A1A]/10 dark:border-[#444653] dark:text-[#FFB4AB]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>

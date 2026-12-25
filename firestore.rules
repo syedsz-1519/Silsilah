@@ -410,6 +410,42 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidPublishedChainIndex(data, userId, chainId) {
+      return data.keys().hasAll([
+        'chainId',
+        'ownerId',
+        'title',
+        'templateId',
+        'durationSec',
+        'citationRef',
+        'citationStatus',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'chainId',
+        'ownerId',
+        'title',
+        'templateId',
+        'durationSec',
+        'citationRef',
+        'citationStatus',
+        'createdAt'
+      ]) &&
+      isValidId(data.chainId) &&
+      data.chainId == chainId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidStr(data.title, 1, 120) &&
+      isValidStr(data.templateId, 1, 80) &&
+      (data.durationSec is int || data.durationSec is float) &&
+      data.durationSec >= 5 &&
+      data.durationSec <= 60 &&
+      isValidStr(data.citationRef, 0, 120) &&
+      (data.citationStatus == 'unverified' || data.citationStatus == 'verified' || data.citationStatus == 'warning') &&
+      data.createdAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -629,6 +665,20 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/users/$(userId));
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
+      }
+
+      match /publishedChains/{chainId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(chainId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isVerified() &&
+          isValidId(userId) &&
+          isValidId(chainId) &&
+          isValidPublishedChainIndex(incoming(), userId, chainId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(chainId);
       }
     }
 

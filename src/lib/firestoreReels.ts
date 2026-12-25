@@ -12,6 +12,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import type { GSAPEngineId } from '../gsap/TemplateContext';
 import type {
@@ -70,6 +71,17 @@ export interface SharedChainInput {
 export interface SharedChainRecord extends SharedChainInput {
   chainId: string;
   ownerId: string;
+  createdAtMs: number;
+}
+
+export interface PublishedChainIndexRecord {
+  chainId: string;
+  ownerId: string;
+  title: string;
+  templateId: string;
+  durationSec: number;
+  citationRef: string;
+  citationStatus: 'unverified' | 'verified' | 'warning';
   createdAtMs: number;
 }
 
@@ -329,17 +341,85 @@ export async function publishSharedChain(
     attributionChain: attributionChain.length > 0 ? attributionChain : ['Silsilah Root Library'],
   };
 
+  const indexPayload = {
+    chainId,
+    ownerId: uid,
+    title: payload.title,
+    templateId: payload.templateId,
+    durationSec: payload.durationSec,
+    citationRef: payload.citationRef,
+    citationStatus: payload.citationStatus,
+  };
+
   try {
-    await setDoc(doc(db, 'sharedChains', chainId), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'sharedChains', chainId), {
       ...payload,
       createdAt: serverTimestamp(),
     });
+    batch.set(doc(db, 'users', uid, 'publishedChains', chainId), {
+      ...indexPayload,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
     return {
       ...payload,
       createdAtMs: Date.now(),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function listPublishedChains(
+  uid: string,
+): Promise<PublishedChainIndexRecord[]> {
+  const collectionPath = `users/${uid}/publishedChains`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'publishedChains'),
+      where('ownerId', '==', uid),
+      limit(30),
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const rawStatus = String(data.citationStatus ?? 'unverified');
+        const citationStatus: 'unverified' | 'verified' | 'warning' =
+          rawStatus === 'verified' || rawStatus === 'warning'
+            ? rawStatus
+            : 'unverified';
+        return {
+          chainId: String(data.chainId ?? d.id),
+          ownerId: String(data.ownerId ?? uid),
+          title: String(data.title ?? 'Published Reel'),
+          templateId: String(data.templateId ?? 'gsap-fusion-digital-scholar'),
+          durationSec: Math.max(5, Math.min(60, Number(data.durationSec ?? 30))),
+          citationRef: String(data.citationRef ?? ''),
+          citationStatus,
+          createdAtMs: toMillis(data.createdAt),
+        };
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, collectionPath);
+  }
+}
+
+export async function unpublishSharedChain(
+  uid: string,
+  chainId: string,
+): Promise<void> {
+  const safeId = sanitizeId(chainId, 'chain');
+  const docPath = `sharedChains/${safeId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'sharedChains', safeId));
+    batch.delete(doc(db, 'users', uid, 'publishedChains', safeId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
   }
 }
 

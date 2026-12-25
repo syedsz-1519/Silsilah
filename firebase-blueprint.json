@@ -616,6 +616,68 @@
         "showWatermark",
         "createdAt"
       ]
+    },
+    "PublishedChainIndex": {
+      "title": "Published Silsilah Chain Index",
+      "description": "Lightweight owner-scoped pointer to a creator's publicly shared Silsilah reel page.",
+      "type": "object",
+      "properties": {
+        "chainId": {
+          "type": "string",
+          "description": "Matching sharedChains document ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Published reel title",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "templateId": {
+          "type": "string",
+          "description": "Origin GSAP template ID",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Reel duration in seconds (5 to 60)"
+        },
+        "citationRef": {
+          "type": "string",
+          "description": "Quran Surah:Ayah or Hadith reference",
+          "maxLength": 120
+        },
+        "citationStatus": {
+          "type": "string",
+          "enum": ["unverified", "verified", "warning"],
+          "description": "Source verification state"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of publication"
+        }
+      },
+      "required": [
+        "chainId",
+        "ownerId",
+        "title",
+        "templateId",
+        "durationSec",
+        "citationRef",
+        "citationStatus",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -654,6 +716,10 @@
     "/users/{userId}/exportPresets/{presetId}": {
       "schema": { "$ref": "#/entities/ExportPreset" },
       "description": "User-owned reusable CRF and broadcast resolution export presets."
+    },
+    "/users/{userId}/publishedChains/{chainId}": {
+      "schema": { "$ref": "#/entities/PublishedChainIndex" },
+      "description": "Owner-only index of published public shareable reel pages for link management and unpublishing."
     },
     "/sharedChains/{chainId}": {
       "schema": { "$ref": "#/entities/SharedChain" },

@@ -3,6 +3,7 @@ import {
   Cloud,
   Eye,
   Film,
+  Globe2,
   Layers,
   Loader2,
   Pause,
@@ -58,6 +59,7 @@ interface SplitScreenStudioProps {
   onOpenCloudReels: () => void;
   onOpenAudit?: () => void;
   onOpenLineage?: () => void;
+  onOpenPublishShare?: () => void;
 }
 
 const DEFAULT_STYLESHEET: VideoStylesheetConfig = {
@@ -86,6 +88,7 @@ export function SplitScreenStudio({
   onOpenCloudReels,
   onOpenAudit,
   onOpenLineage,
+  onOpenPublishShare,
 }: SplitScreenStudioProps) {
   const {
     prompt,
@@ -1110,6 +1113,17 @@ export function SplitScreenStudio({
                 : 'One-Click Generate'}
             </span>
           </button>
+
+          {onOpenPublishShare && (
+            <button
+              type="button"
+              onClick={onOpenPublishShare}
+              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#0F766E]/40 bg-[#0F766E]/10 px-3 py-1.5 text-xs font-semibold text-[#0F766E] transition hover:bg-[#0F766E]/15 whitespace-nowrap shrink-0 dark:border-[#34D399]/40 dark:bg-[#10B981]/15 dark:text-[#34D399]"
+            >
+              <Globe2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Publish &amp; Share</span>
+            </button>
+          )}
 
           <button
             type="button"

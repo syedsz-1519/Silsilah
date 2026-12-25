@@ -14,6 +14,7 @@ import {
   Film,
   GitBranch,
   GitFork,
+  Globe2,
   Layers,
   Link2,
   Loader2,
@@ -64,6 +65,7 @@ interface SilsilahLineageExplorerProps {
   firebaseUser: User | null;
   onForkToEditor: () => void;
   onOpenCloudReels: () => void;
+  onOpenPublishShare?: () => void;
 }
 
 const NODE_WIDTH = 224;
@@ -244,6 +246,7 @@ export function SilsilahLineageExplorer({
   firebaseUser,
   onForkToEditor,
   onOpenCloudReels,
+  onOpenPublishShare,
 }: SilsilahLineageExplorerProps) {
   const {
     projectName,
@@ -864,35 +867,6 @@ export function SilsilahLineageExplorer({
     }
   };
 
-  const handleExportPdfReport = async () => {
-    if (isExportingPdf) return;
-    setIsExportingPdf(true);
-    try {
-      const reportTree = applyVerifiedOverridesToTree(fullTree, localVerifiedOverrides);
-      const res = await exportIsnadPdfReport({
-        reportTitle: projectName,
-        headline,
-        lineage,
-        citation,
-        treeRoot: reportTree,
-        activeNode: selectedNode,
-      });
-      addToast({
-        kind: 'success',
-        title: 'PDF Isnad Report Exported',
-        message: `${res.pageCount} page${res.pageCount === 1 ? '' : 's'} · ${res.nodeCount} nodes saved as ${res.filename}`,
-      });
-    } catch {
-      addToast({
-        kind: 'error',
-        title: 'PDF Export Failed',
-        message: 'Could not generate the formatted Isnad report PDF.',
-      });
-    } finally {
-      setIsExportingPdf(false);
-    }
-  };
-
   const allCollapsibleIds = useMemo(() => collectCollapsibleIds(fullTree), [fullTree]);
   const allCollapsed =
     allCollapsibleIds.length > 0 &&
@@ -970,6 +944,17 @@ export function SilsilahLineageExplorer({
               >
                 <Cloud className="h-3.5 w-3.5" />
                 <span>Sign In to Sync</span>
+              </button>
+            )}
+
+            {onOpenPublishShare && (
+              <button
+                type="button"
+                onClick={onOpenPublishShare}
+                className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#0F766E]/40 bg-[#0F766E]/10 px-3 py-1.5 text-xs font-semibold text-[#0F766E] transition hover:bg-[#0F766E]/15 focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none whitespace-nowrap shrink-0 dark:border-[#34D399]/40 dark:bg-[#10B981]/15 dark:text-[#34D399]"
+              >
+                <Globe2 className="h-3.5 w-3.5" />
+                <span>Publish &amp; Share</span>
               </button>
             )}
 

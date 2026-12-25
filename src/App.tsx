@@ -17,6 +17,8 @@ import { HomeView } from './components/HomeView';
 import { LeftAssetPanel } from './components/LeftAssetPanel';
 import { LiveAndChatView } from './components/LiveAndChatView';
 import { MediaLabView } from './components/MediaLabView';
+import { PublicChainPage } from './components/PublicChainPage';
+import { PublishShareModal } from './components/PublishShareModal';
 import { QAChecklistModal } from './components/QAChecklistModal';
 import { RightInspector } from './components/RightInspector';
 import { SilsilahLineageExplorer } from './components/SilsilahLineageExplorer';
@@ -44,11 +46,11 @@ import { GSAPStageShell } from './gsap/GSAPStageShell';
 import type { GSAPEngineId, GSAPTemplateData } from './gsap/TemplateContext';
 import { auth } from './lib/firebase';
 import {
-  getSharedChain,
   listCloudBrandThemes,
   saveCloudBrandTheme,
   syncUserProfile,
   type CloudReelRecord,
+  type SharedChainRecord,
 } from './lib/firestoreReels';
 import type {
   AudioTrackConfig,
@@ -69,6 +71,20 @@ type MobilePane = 'stage' | 'layers' | 'inspector' | 'timeline';
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<AppNavTab>('home');
+  const [publicChainId, setPublicChainId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('chainId');
+    return raw && raw.trim().length > 0 ? raw.trim() : null;
+  });
+  const [publicEmbedMode, setPublicEmbedMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('embed') === '1';
+  });
+  const [publishModalOpen, setPublishModalOpen] = useState<boolean>(false);
+  const [inspectPublishedMeta, setInspectPublishedMeta] = useState<{
+    chainId: string;
+    title: string;
+  } | null>(null);
   const [genieSeedImageUrl, setGenieSeedImageUrl] = useState<string | null>(null);
   const patchReelConfig = useReelStore((s) => s.patchConfig);
   const addToast = useReelStore((s) => s.addToast);
@@ -202,50 +218,25 @@ export default function App() {
       });
   }, []);
 
-  // Hydrate shared Silsilah attribution URLs (?chainId=... or ?silsilah=...)
+  // Sync public chain view with browser history Back/Forward
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const cid = params.get('chainId');
+      setPublicChainId(cid && cid.trim().length > 0 ? cid.trim() : null);
+      setPublicEmbedMode(params.get('embed') === '1');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Hydrate direct template lineage URLs (?silsilah=...) when not viewing a public chain
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    const chainId = params.get('chainId');
+    if (params.get('chainId')) return;
     const silsilahTplId = params.get('silsilah');
-
-    if (chainId) {
-      void getSharedChain(chainId)
-        .then((chain) => {
-          if (!chain) return;
-          const store = useReelStore.getState();
-          store.patchConfig({
-            projectName: chain.title,
-            selectedTemplateId: chain.templateId,
-            themeId: chain.themeId,
-            durationSec: Math.max(5, Math.min(60, chain.durationSec)),
-            headline: chain.headline,
-            subtitle: chain.subtitle,
-            arabicText: chain.arabicText,
-            codeSnippet: chain.codeSnippet,
-            ctaLabel: chain.ctaLabel,
-          });
-          store.patchCitation({
-            reference: chain.citationRef,
-            status: chain.citationStatus,
-          });
-          store.setLineage({
-            originTemplateId: chain.templateId,
-            originTitle: chain.title,
-            chainSlug: chain.chainId,
-            attributionChain: [...chain.attributionChain, 'Your Remix'].slice(-10),
-            remixDepth: Math.min(10, chain.attributionChain.length + 1),
-          });
-          setActiveNav('editor');
-          addToast({
-            kind: 'success',
-            title: 'Loaded Silsilah Chain',
-            message: `Remixing "${chain.title}" with Isnad attribution.`,
-          });
-        })
-        .catch(() => {});
-      return;
-    }
 
     if (silsilahTplId) {
       const matched =
@@ -869,6 +860,120 @@ export default function App() {
     setActiveNav('home');
   }, [patchReelConfig]);
 
+  const handleOpenPublicChain = useCallback((chainId: string) => {
+    const cleaned = chainId.trim();
+    if (!cleaned) return;
+    if (typeof window !== 'undefined') {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.search = '';
+      nextUrl.hash = '';
+      nextUrl.searchParams.set('chainId', cleaned);
+      window.history.pushState({}, '', nextUrl.toString());
+    }
+    setPublicEmbedMode(false);
+    setPublicChainId(cleaned);
+  }, []);
+
+  const handleExitPublicChain = useCallback(
+    (targetNav: AppNavTab = 'home') => {
+      if (typeof window !== 'undefined') {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.search = '';
+        nextUrl.hash = '';
+        window.history.pushState({}, '', nextUrl.toString());
+      }
+      setPublicChainId(null);
+      setPublicEmbedMode(false);
+      setActiveNav(targetNav);
+    },
+    [],
+  );
+
+  const handleRemixFromPublicChain = useCallback(
+    (chain: SharedChainRecord) => {
+      const matched =
+        GSAP_PRESET_TEMPLATES.find((t) => t.id === chain.templateId) ??
+        GSAP_PRESET_TEMPLATES.find((t) => t.engineId === chain.engineId) ??
+        GSAP_PRESET_TEMPLATES[0];
+
+      const store = useReelStore.getState();
+      store.patchConfig({
+        projectName: chain.title,
+        selectedTemplateId: matched.id,
+        themeId: chain.themeId || matched.themeId,
+        durationSec: Math.max(5, Math.min(60, chain.durationSec)),
+        headline: chain.headline || matched.data.headline,
+        subtitle: chain.subtitle || matched.data.subtitle,
+        arabicText: chain.arabicText || matched.data.arabicText,
+        codeSnippet: chain.codeSnippet || matched.data.codeSnippet || '',
+        ctaLabel: chain.ctaLabel || matched.data.ctaLabel,
+      });
+      store.patchCitation({
+        reference: chain.citationRef,
+        status: chain.citationStatus,
+      });
+      store.setLineage({
+        originTemplateId: matched.id,
+        originTitle: chain.title,
+        chainSlug: chain.chainId,
+        attributionChain: [...chain.attributionChain, 'Your Remix'].slice(-10),
+        remixDepth: Math.min(10, chain.attributionChain.length + 1),
+      });
+
+      setGsapPreset(matched);
+      setGsapEngineId(matched.engineId);
+      setGsapDuration(Math.max(5, Math.min(60, chain.durationSec)));
+      setGsapData({
+        ...matched.data,
+        headline: chain.headline || matched.data.headline,
+        subtitle: chain.subtitle || matched.data.subtitle,
+        arabicText: chain.arabicText || matched.data.arabicText,
+        codeSnippet: chain.codeSnippet || matched.data.codeSnippet,
+        ctaLabel: chain.ctaLabel || matched.data.ctaLabel,
+      });
+
+      if (typeof window !== 'undefined') {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.search = '';
+        nextUrl.hash = '';
+        window.history.pushState({}, '', nextUrl.toString());
+      }
+      setPublicChainId(null);
+      setPublicEmbedMode(false);
+      setActiveNav('editor');
+      addToast({
+        kind: 'success',
+        title: 'Forked Reel to Studio',
+        message: `Remixing "${chain.title}" with Isnad attribution preserved.`,
+      });
+    },
+    [addToast],
+  );
+
+  const handleOpenPublishNew = useCallback(() => {
+    setInspectPublishedMeta(null);
+    setPublishModalOpen(true);
+  }, []);
+
+  if (publicChainId) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <PublicChainPage
+          chainId={publicChainId}
+          embedMode={publicEmbedMode}
+          uiTheme={uiTheme}
+          onToggleTheme={() =>
+            setUiTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+          }
+          onRemixInStudio={handleRemixFromPublicChain}
+          onExitToHome={() => handleExitPublicChain('home')}
+          onBrowseTemplates={() => handleExitPublicChain('templates')}
+        />
+        <ToastContainer />
+      </MotionConfig>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="flex h-screen flex-col overflow-hidden bg-[#FAF9F5] text-[#18181B] lg:flex-row dark:bg-[#141413] dark:text-[#F4F3EE]">
@@ -918,6 +1023,7 @@ export default function App() {
           onOpenCloudReels={() => setCloudReelsOpen(true)}
           onOpenAudit={() => setQaOpen(true)}
           onOpenLineage={() => setActiveNav('lineage')}
+          onOpenPublishShare={handleOpenPublishNew}
         />
       )}
 
@@ -927,6 +1033,7 @@ export default function App() {
             firebaseUser={firebaseUser}
             onForkToEditor={() => setActiveNav('editor')}
             onOpenCloudReels={() => setCloudReelsOpen(true)}
+            onOpenPublishShare={handleOpenPublishNew}
           />
         </main>
       )}
@@ -1392,6 +1499,28 @@ export default function App() {
         currentDurationSec={gsapDuration}
         currentData={gsapData}
         onLoadCloudReel={handleLoadCloudReel}
+        onOpenPublicChain={handleOpenPublicChain}
+        onShowChainQr={(cid, title) => {
+          setInspectPublishedMeta({ chainId: cid, title });
+          setPublishModalOpen(true);
+        }}
+        onPublishNew={handleOpenPublishNew}
+      />
+
+      <PublishShareModal
+        isOpen={publishModalOpen}
+        onClose={() => {
+          setPublishModalOpen(false);
+          setInspectPublishedMeta(null);
+        }}
+        user={firebaseUser}
+        onRequestSignIn={() => {
+          setPublishModalOpen(false);
+          setCloudReelsOpen(true);
+        }}
+        onOpenPublicChain={handleOpenPublicChain}
+        existingChainId={inspectPublishedMeta?.chainId ?? null}
+        existingTitle={inspectPublishedMeta?.title ?? null}
       />
 
       <ToastContainer />
