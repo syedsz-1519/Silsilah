@@ -60,6 +60,7 @@ import {
 } from '../lib/firestoreReels';
 import { REDUCED_FADE_TRANSITION } from '../lib/motionPresets';
 import { useReelStore, type CitationSourceType } from '../store/useReelStore';
+import { NarratorBiographyModal } from './NarratorBiographyModal';
 
 interface SilsilahLineageExplorerProps {
   firebaseUser: User | null;
@@ -283,6 +284,8 @@ export function SilsilahLineageExplorer({
   const [lookupError, setLookupError] = useState<string | null>(null);
 
   const [isVerifyingNode, setIsVerifyingNode] = useState<boolean>(false);
+  const [dossierOpen, setDossierOpen] = useState<boolean>(false);
+  const [dossierInitialQuery, setDossierInitialQuery] = useState<string>('');
   const [localVerifiedOverrides, setLocalVerifiedOverrides] = useState<
     Record<
       string,
@@ -842,25 +845,27 @@ export function SilsilahLineageExplorer({
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      const reportTree = applyVerifiedOverridesToTree(fullTree, localVerifiedOverrides);
-      const res = await exportIsnadPdfReport({
-        reportTitle: projectName,
-        headline,
+      const result = await exportIsnadPdfReport({
+        reportTitle: headline || lineage.originTitle || 'Silsilah Isnad Report',
+        headline: headline || lineage.originTitle || 'Silsilah Reel',
         lineage,
         citation,
-        treeRoot: reportTree,
+        treeRoot: fullTree,
         activeNode: selectedNode,
       });
       addToast({
         kind: 'success',
         title: 'PDF Isnad Report Exported',
-        message: `${res.pageCount} page${res.pageCount === 1 ? '' : 's'} · ${res.nodeCount} nodes saved as ${res.filename}`,
+        message: `${result.pageCount} page${result.pageCount === 1 ? '' : 's'} · ${result.nodeCount} nodes saved as ${result.filename}`,
       });
-    } catch {
+    } catch (err) {
       addToast({
         kind: 'error',
         title: 'PDF Export Failed',
-        message: 'Could not generate the formatted Isnad report PDF.',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Could not generate the formatted Isnad PDF report.',
       });
     } finally {
       setIsExportingPdf(false);
@@ -1679,21 +1684,19 @@ export function SilsilahLineageExplorer({
 
                 <button
                   type="button"
-                  disabled={isExportingPdf}
-                  onClick={() => void handleExportPdfReport()}
-                  className="flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-4 py-2 text-xs font-medium text-[#18181B] transition hover:border-[#0F766E] hover:text-[#0F766E] disabled:cursor-wait disabled:opacity-60 dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE] dark:hover:border-[#34D399] dark:hover:text-[#34D399]"
+                  onClick={() => {
+                    const seed =
+                      selectedNode.nodeType === 'narrator' ||
+                      selectedNode.nodeType === 'source'
+                        ? selectedNode.reference || selectedNode.title
+                        : citation.reference || selectedNode.title;
+                    setDossierInitialQuery(seed);
+                    setDossierOpen(true);
+                  }}
+                  className="flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#3953BD]/40 bg-[#3953BD]/8 px-4 py-2 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/15 dark:border-[#B9C3FF]/40 dark:bg-[#3953BD]/20 dark:text-[#B9C3FF]"
                 >
-                  {isExportingPdf ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Generating Official PDF...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FileDown className="h-3.5 w-3.5" />
-                      <span>Export Official PDF Report</span>
-                    </>
-                  )}
+                  <BookOpenCheck className="h-3.5 w-3.5" />
+                  <span>Inspect Biography &amp; Parallels</span>
                 </button>
 
                 <button
@@ -1719,6 +1722,43 @@ export function SilsilahLineageExplorer({
           </AnimatePresence>
         </aside>
       </div>
+
+      <NarratorBiographyModal
+        isOpen={dossierOpen}
+        onClose={() => setDossierOpen(false)}
+        mode="studio"
+        initialQuery={dossierInitialQuery}
+        chainContext={selectedNode.chainPath}
+        activeCitation={{
+          sourceType: selectedNode.sourceType || citation.sourceType,
+          reference: selectedNode.reference || citation.reference,
+          arabicText: selectedNode.arabicText || arabicText,
+          translationSnippet:
+            selectedNode.translationSnippet || citation.translationSnippet,
+          gradingLabel: selectedNode.gradingLabel || citation.gradingLabel,
+          sourceUrl: selectedNode.sourceUrl || citation.sourceUrl,
+        }}
+        onApplyCrossReference={(payload) => {
+          patchCitation({
+            sourceType: payload.sourceType,
+            reference: payload.reference,
+            status: 'verified',
+            arabicVerifiedText: payload.arabicText,
+            translationSnippet: payload.translationSnippet,
+            gradingLabel: payload.gradingLabel,
+            sourceUrl: payload.sourceUrl,
+            checkedAt: new Date().toISOString(),
+          });
+          if (payload.arabicText) {
+            patchConfig({ arabicText: payload.arabicText });
+          }
+          addToast({
+            kind: 'success',
+            title: 'Cross-Reference Applied',
+            message: `Loaded ${payload.reference} into the active reel citation.`,
+          });
+        }}
+      />
     </div>
   );
 }

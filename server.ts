@@ -951,6 +951,363 @@ TRANSLATION: <concise accurate English translation, max 240 chars>`;
     }
   });
 
+  app.post('/api/islamic/narrator-dossier', async (req, res) => {
+    const body = req.body ?? {};
+    const query = typeof body.query === 'string' ? body.query.trim() : '';
+    const reference =
+      typeof body.reference === 'string' ? body.reference.trim() : '';
+    const arabicText =
+      typeof body.arabicText === 'string' ? body.arabicText.trim() : '';
+    const mode =
+      body.mode === 'cross-references' ? 'cross-references' : 'narrator';
+
+    if (!query && !reference && !arabicText) {
+      res.status(400).json({
+        error: 'Provide a narrator name, hadith reference, or Arabic excerpt.',
+      });
+      return;
+    }
+
+    if (query.length > 200 || reference.length > 200 || arabicText.length > 600) {
+      res.status(400).json({ error: 'Lookup query exceeds allowed length.' });
+      return;
+    }
+
+    if (!geminiAi) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured for live Search-grounded lookup. Curated classical entries remain available offline.',
+      });
+      return;
+    }
+
+    const safeHttpUrl = (candidate: unknown): string => {
+      if (typeof candidate !== 'string') return '';
+      try {
+        const parsed = new URL(candidate.trim());
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+          ? parsed.toString()
+          : '';
+      } catch {
+        return '';
+      }
+    };
+
+    const dossierSchema = {
+      type: 'object',
+      properties: {
+        found: { type: 'boolean' },
+        narrator: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            arabicName: { type: 'string' },
+            kunya: { type: 'string' },
+            tabaqah: { type: 'string' },
+            lifespanAH: { type: 'string' },
+            lifespanCE: { type: 'string' },
+            region: { type: 'string' },
+            summary: { type: 'string' },
+            reliabilityTier: {
+              type: 'string',
+              enum: [
+                'mutawatir',
+                'sahabi',
+                'thiqah-thabt',
+                'thiqah',
+                'saduq',
+                'review',
+              ],
+            },
+            reliabilityLabel: { type: 'string' },
+            collections: { type: 'array', items: { type: 'string' } },
+            verdicts: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  scholar: { type: 'string' },
+                  era: { type: 'string' },
+                  verdict: { type: 'string' },
+                  note: { type: 'string' },
+                },
+                required: ['scholar', 'verdict'],
+              },
+            },
+            teachers: { type: 'array', items: { type: 'string' } },
+            students: { type: 'array', items: { type: 'string' } },
+          },
+          required: [
+            'name',
+            'arabicName',
+            'tabaqah',
+            'summary',
+            'reliabilityTier',
+            'reliabilityLabel',
+          ],
+        },
+        parallelMatn: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              collection: { type: 'string' },
+              reference: { type: 'string' },
+              bookLabel: { type: 'string' },
+              arabicText: { type: 'string' },
+              translation: { type: 'string' },
+              grading: { type: 'string' },
+              reliability: {
+                type: 'string',
+                enum: ['mutawatir', 'sahih', 'hasan', 'review'],
+              },
+              deltaNote: { type: 'string' },
+              isnadSummary: { type: 'string' },
+              sourceUrl: { type: 'string' },
+              sourceType: {
+                type: 'string',
+                enum: ['quran', 'hadith', 'scholar'],
+              },
+            },
+            required: [
+              'collection',
+              'reference',
+              'translation',
+              'grading',
+              'reliability',
+              'deltaNote',
+              'sourceType',
+            ],
+          },
+        },
+      },
+      required: ['found', 'parallelMatn'],
+    };
+
+    const prompt = `You are a careful, honest Islamic scholarship research assistant using Google Search grounding.
+Look up classical biographical ('ilm al-rijal / jarh wa ta'dil) details and canonical parallel matn cross-references.
+Never fabricate hadith numbers, Arabic texts, or classical scholar verdicts. If a detail is uncertain or disputed, mark reliability as "review" and state that clearly.
+
+Lookup mode: ${mode}
+Narrator / topic query: "${query || 'Unspecified'}"
+Reference (optional): "${reference || 'None'}"
+Arabic snippet (optional): "${arabicText || 'None'}"
+
+Return concise, accurate JSON matching the schema:
+- Set "found": true only if you confirmed real historical/canonical information via search.
+- Provide up to 4 scholar verdicts, up to 5 teachers, up to 5 students, and up to 4 canonical parallel matn cross-references (prefer Sahih al-Bukhari, Sahih Muslim, Jami' at-Tirmidhi, Sunan Abi Dawud, an-Nasa'i, Ibn Majah, or Quran).
+- Only include verified sunnah.com or quran.com or scholarly URLs in sourceUrl (leave empty if unconfirmed).`;
+
+    try {
+      const interaction = await geminiAi.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: prompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: dossierSchema,
+        },
+      });
+
+      const groundedSources: Array<{ label: string; url: string }> = [];
+      const seenUrls = new Set<string>();
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  const cleanUrl = safeHttpUrl(ann.url);
+                  if (cleanUrl && !seenUrls.has(cleanUrl)) {
+                    seenUrls.add(cleanUrl);
+                    groundedSources.push({
+                      label:
+                        typeof ann.title === 'string' && ann.title.trim()
+                          ? ann.title.trim().slice(0, 64)
+                          : new URL(cleanUrl).hostname,
+                      url: cleanUrl,
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const rawText = (interaction.output_text ?? '').trim();
+      const jsonText = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      let parsed: {
+        found?: boolean;
+        narrator?: {
+          name?: string;
+          arabicName?: string;
+          kunya?: string;
+          tabaqah?: string;
+          lifespanAH?: string;
+          lifespanCE?: string;
+          region?: string;
+          summary?: string;
+          reliabilityTier?: string;
+          reliabilityLabel?: string;
+          collections?: string[];
+          verdicts?: Array<{
+            scholar?: string;
+            era?: string;
+            verdict?: string;
+            note?: string;
+          }>;
+          teachers?: string[];
+          students?: string[];
+        };
+        parallelMatn?: Array<{
+          collection?: string;
+          reference?: string;
+          bookLabel?: string;
+          arabicText?: string;
+          translation?: string;
+          grading?: string;
+          reliability?: string;
+          deltaNote?: string;
+          isnadSummary?: string;
+          sourceUrl?: string;
+          sourceType?: string;
+        }>;
+      } = {};
+
+      if (jsonText) {
+        parsed = JSON.parse(jsonText) as typeof parsed;
+      }
+
+      const validTiers = new Set([
+        'mutawatir',
+        'sahabi',
+        'thiqah-thabt',
+        'thiqah',
+        'saduq',
+        'review',
+      ]);
+      const validRel = new Set(['mutawatir', 'sahih', 'hasan', 'review']);
+      const checkedAt = new Date().toISOString();
+
+      const narrator =
+        parsed.narrator && typeof parsed.narrator.name === 'string' && parsed.narrator.name.trim()
+          ? {
+              id: `ai-${parsed.narrator.name
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '')}`,
+              name: parsed.narrator.name.trim(),
+              arabicName: (parsed.narrator.arabicName || '').trim(),
+              aliases: [query.toLowerCase()].filter(Boolean),
+              kunya: (parsed.narrator.kunya || '').trim() || undefined,
+              tabaqah: (parsed.narrator.tabaqah || 'Classical Authority').trim(),
+              lifespanAH: (parsed.narrator.lifespanAH || 'Check primary source').trim(),
+              lifespanCE: (parsed.narrator.lifespanCE || 'Check primary source').trim(),
+              region: (parsed.narrator.region || 'Historical Islamic World').trim(),
+              summary: (parsed.narrator.summary || '').trim(),
+              reliabilityTier: validTiers.has(parsed.narrator.reliabilityTier || '')
+                ? parsed.narrator.reliabilityTier
+                : 'review',
+              reliabilityLabel: (
+                parsed.narrator.reliabilityLabel || 'Verify with classical rijal works'
+              ).trim(),
+              collections: Array.isArray(parsed.narrator.collections)
+                ? parsed.narrator.collections.filter(Boolean).slice(0, 6)
+                : [],
+              verdicts: Array.isArray(parsed.narrator.verdicts)
+                ? parsed.narrator.verdicts
+                    .filter((v) => v?.scholar && v?.verdict)
+                    .slice(0, 5)
+                    .map((v) => ({
+                      scholar: String(v.scholar).trim(),
+                      era: v.era ? String(v.era).trim() : undefined,
+                      verdict: String(v.verdict).trim(),
+                      note: v.note ? String(v.note).trim() : undefined,
+                    }))
+                : [],
+              teachers: Array.isArray(parsed.narrator.teachers)
+                ? parsed.narrator.teachers
+                    .filter(Boolean)
+                    .slice(0, 6)
+                    .map((t) => ({ label: String(t).trim() }))
+                : [],
+              students: Array.isArray(parsed.narrator.students)
+                ? parsed.narrator.students
+                    .filter(Boolean)
+                    .slice(0, 6)
+                    .map((s) => ({ label: String(s).trim() }))
+                : [],
+              crossReferenceIds: [],
+              externalUrls: groundedSources.slice(0, 5),
+              provenance: 'ai-grounded' as const,
+              checkedAt,
+              disclaimer:
+                'AI-assisted summary grounded in web search. Confirm sensitive gradings against primary rijal manuals or qualified scholars.',
+            }
+          : null;
+
+      const parallelMatn = Array.isArray(parsed.parallelMatn)
+        ? parsed.parallelMatn
+            .filter((m) => m?.collection && m?.reference && m?.translation)
+            .slice(0, 5)
+            .map((m, idx) => {
+              const fallbackUrl =
+                m.sourceType === 'quran'
+                  ? 'https://quran.com'
+                  : `https://sunnah.com/search?q=${encodeURIComponent(String(m.reference))}`;
+              return {
+                id: `ai-matn-${Date.now()}-${idx}`,
+                collection: String(m.collection).trim(),
+                reference: String(m.reference).trim(),
+                bookLabel: m.bookLabel ? String(m.bookLabel).trim() : undefined,
+                arabicText: (m.arabicText || '').trim(),
+                translation: String(m.translation).trim(),
+                grading: (m.grading || 'Confirm grading externally').trim(),
+                reliability: validRel.has(m.reliability || '')
+                  ? m.reliability
+                  : 'review',
+                deltaNote: (
+                  m.deltaNote ||
+                  'Retrieved as a thematic or wording parallel for comparative review.'
+                ).trim(),
+                isnadSummary: (m.isnadSummary || 'See primary collection for full chain.').trim(),
+                sourceUrl: safeHttpUrl(m.sourceUrl) || groundedSources[idx]?.url || fallbackUrl,
+                sourceType:
+                  m.sourceType === 'quran' || m.sourceType === 'scholar'
+                    ? m.sourceType
+                    : 'hadith',
+                narratorIds: [],
+                provenance: 'ai-grounded' as const,
+              };
+            })
+        : [];
+
+      res.json({
+        ok: true,
+        found: Boolean(parsed.found && (narrator || parallelMatn.length > 0)),
+        narrator,
+        parallelMatn,
+        sources: groundedSources.slice(0, 6),
+        checkedAt,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? `Narrator lookup failed: ${err.message}`
+            : 'Narrator lookup failed.',
+      });
+    }
+  });
+
   app.post('/api/ai/video-spec', async (req, res) => {
     if (!geminiAi) {
       res.status(503).json({

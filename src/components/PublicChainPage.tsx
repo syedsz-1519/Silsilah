@@ -49,6 +49,7 @@ import {
   BroadcastGSAPViewport,
   type BroadcastGSAPViewportHandle,
 } from './BroadcastGSAPViewport';
+import { NarratorBiographyModal } from './NarratorBiographyModal';
 import { PublishShareModal } from './PublishShareModal';
 
 interface PublicChainPageProps {
@@ -205,6 +206,8 @@ export function PublicChainPage({
   } | null>(null);
 
   const [shareOpen, setShareOpen] = useState(false);
+  const [dossierOpen, setDossierOpen] = useState(false);
+  const [dossierQuery, setDossierQuery] = useState('');
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string>('active-current-reel');
   const [zoomTransform, setZoomTransform] = useState({ x: 80, y: 180, k: 0.85 });
@@ -936,6 +939,18 @@ export function PublicChainPage({
 
               <button
                 type="button"
+                onClick={() => {
+                  setDossierQuery(chain.citationRef || chain.headline || chain.title);
+                  setDossierOpen(true);
+                }}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-[#3953BD]/40 bg-[#3953BD]/8 px-4 py-2 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/15 whitespace-nowrap shrink-0 dark:border-[#B9C3FF]/40 dark:bg-[#3953BD]/20 dark:text-[#B9C3FF]"
+              >
+                <BookOpenCheck className="h-3.5 w-3.5" />
+                <span>Scholar Dossier</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShareOpen(true)}
                 className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-[#E5E3DC] bg-white px-4 py-2 text-xs font-semibold text-[#18181B] transition hover:border-[#3953BD] hover:text-[#3953BD] whitespace-nowrap shrink-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:border-[#B9C3FF] dark:hover:text-[#B9C3FF]"
               >
@@ -1226,6 +1241,22 @@ export function PublicChainPage({
                     {selectedNode.reference}
                   </p>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDossierQuery(
+                      selectedNode.nodeType === 'narrator' ||
+                        selectedNode.nodeType === 'source'
+                        ? selectedNode.reference || selectedNode.title
+                        : chain.citationRef || selectedNode.title,
+                    );
+                    setDossierOpen(true);
+                  }}
+                  className="mt-2 inline-flex min-h-[34px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#3953BD]/40 bg-[#3953BD]/8 px-3 py-1.5 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/15 dark:border-[#B9C3FF]/40 dark:bg-[#3953BD]/20 dark:text-[#B9C3FF]"
+                >
+                  <BookOpenCheck className="h-3.5 w-3.5" />
+                  <span>Inspect Bio &amp; Parallels</span>
+                </button>
               </div>
 
               <div className="border-t border-[#E5E3DC] pt-4 dark:border-[#2F2F2C]">
@@ -1293,6 +1324,22 @@ export function PublicChainPage({
         onRequestSignIn={() => {}}
         existingChainId={chain.chainId}
         existingTitle={chain.title}
+      />
+
+      <NarratorBiographyModal
+        isOpen={dossierOpen}
+        onClose={() => setDossierOpen(false)}
+        mode="public"
+        initialQuery={dossierQuery}
+        chainContext={selectedNode.chainPath.length > 0 ? selectedNode.chainPath : chain.attributionChain}
+        activeCitation={{
+          sourceType: citationObject.sourceType,
+          reference: chain.citationRef,
+          arabicText: effectiveArabic,
+          translationSnippet: verifiedInfo?.translationSnippet,
+          gradingLabel: verifiedInfo?.gradingLabel,
+          sourceUrl: verifiedInfo?.sourceUrl,
+        }}
       />
     </div>
   );

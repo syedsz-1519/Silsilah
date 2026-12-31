@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   AudioLines,
   BookOpenCheck,
   Captions,
@@ -31,6 +33,11 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  CURATED_PARALLEL_MATN,
+  resolveNarratorFromQuery,
+  type ParallelMatnRecord,
+} from '../data/classicalNarrators';
 import { GSAP_PRESET_TEMPLATES } from '../data/gsapTemplates';
 import {
   CONSISTENT_AVATARS,
@@ -55,6 +62,7 @@ import {
   type VoiceLanguage,
 } from '../store/useReelStore';
 import type { ThemePalette } from '../types/animator';
+import { IsnadVerificationBadge } from './IsnadVerificationBadge';
 import { TemplateThumbnailCard } from './TemplateThumbnailCard';
 
 interface ReelConfiguratorSidebarProps {
@@ -65,7 +73,16 @@ interface ReelConfiguratorSidebarProps {
   currentTimeSec?: number;
   onSeekTime?: (sec: number) => void;
   onOpenLineage?: () => void;
+  onOpenDossier?: (initialQuery?: string) => void;
 }
+
+const STARTER_SOURCE_IDS = [
+  'matn-quran-20-114',
+  'matn-quran-94-5',
+  'matn-niyyat-bukhari-1',
+  'matn-knowledge-muslim-2699',
+  'matn-ihsan-bukhari-50',
+];
 
 const FEATURED_TEMPLATE_IDS = [
   'gsap-fusion-digital-scholar',
@@ -88,6 +105,7 @@ export function ReelConfiguratorSidebar({
   currentTimeSec = 0,
   onSeekTime,
   onOpenLineage,
+  onOpenDossier,
 }: ReelConfiguratorSidebarProps) {
   const {
     configuratorTab,
@@ -152,6 +170,65 @@ export function ReelConfiguratorSidebar({
   const [isVerifyingCitation, setIsVerifyingCitation] = useState(false);
   const [copiedChainLink, setCopiedChainLink] = useState(false);
   const [publishingChain, setPublishingChain] = useState(false);
+  const [openSections, setOpenSections] = useState<{
+    chapters: boolean;
+    templates: boolean;
+    character: boolean;
+  }>({
+    chapters: false,
+    templates: false,
+    character: false,
+  });
+
+  const toggleSection = (key: keyof typeof openSections) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const starterSources = useMemo(
+    () =>
+      STARTER_SOURCE_IDS.map((id) =>
+        CURATED_PARALLEL_MATN.find((item) => item.id === id),
+      ).filter((item): item is ParallelMatnRecord => Boolean(item)),
+    [],
+  );
+
+  const matchedNarrator = useMemo(
+    () =>
+      citation.reference.trim()
+        ? resolveNarratorFromQuery(citation.reference)
+        : null,
+    [citation.reference],
+  );
+
+  const activeTemplateName = useMemo(
+    () =>
+      GSAP_PRESET_TEMPLATES.find((t) => t.id === selectedTemplateId)?.name ??
+      'Selected Template',
+    [selectedTemplateId],
+  );
+
+  const handleApplyStarterSource = (item: ParallelMatnRecord) => {
+    patchCitation({
+      sourceType: item.sourceType,
+      reference: item.reference,
+      status: 'verified',
+      arabicVerifiedText: item.arabicText,
+      translationSnippet: item.translation,
+      gradingLabel: item.grading,
+      sourceUrl: item.sourceUrl,
+      checkedAt: new Date().toISOString(),
+    });
+    patchConfig({
+      arabicText: item.arabicText,
+      uthmaniLock: true,
+      ...(subtitle.trim() ? {} : { subtitle: item.translation }),
+    });
+    addToast({
+      kind: 'success',
+      title: 'Verified Source Loaded',
+      message: `${item.reference} applied with RTL lock enabled.`,
+    });
+  };
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -591,21 +668,83 @@ export function ReelConfiguratorSidebar({
 
   const isRendering = renderStatus === 'rendering';
 
-  const TABS: { id: ConfiguratorTab; label: string; icon: typeof Wand2 }[] = [
-    { id: 'content', label: 'Content', icon: Sparkles },
-    { id: 'visuals', label: 'Visuals', icon: Palette },
-    { id: 'audio', label: 'Audio', icon: AudioLines },
-    { id: 'export', label: 'Export', icon: Film },
+  const sourceReady =
+    citation.sourceType === 'none' || citation.status === 'verified';
+  const audioReady = voiceId !== 'none' || musicMood !== 'none';
+  const contentReady = Boolean(headline.trim()) && sourceReady;
+  const readinessChecks = [
+    {
+      id: 'source',
+      label:
+        citation.sourceType === 'none'
+          ? 'Source citation optional'
+          : citation.status === 'verified'
+            ? `Source verified (${citation.reference || 'linked'})`
+            : 'Verify citation source',
+      ok: sourceReady,
+      tab: 'content' as ConfiguratorTab,
+    },
+    {
+      id: 'rtl',
+      label: uthmaniLock
+        ? 'Arabic Uthmani RTL locked'
+        : 'Enable Arabic RTL lock',
+      ok: uthmaniLock || !arabicText.trim(),
+      tab: 'content' as ConfiguratorTab,
+    },
+    {
+      id: 'captions',
+      label: autoCaptionsEnabled
+        ? `Auto-captions active (${captions.length} cues)`
+        : 'Auto-captions disabled',
+      ok: autoCaptionsEnabled,
+      tab: 'content' as ConfiguratorTab,
+    },
+    {
+      id: 'audio',
+      label: audioReady
+        ? `Audio set (${voiceId !== 'none' ? voiceId : musicMood})`
+        : 'No voice or ambient bed selected',
+      ok: audioReady,
+      tab: 'audio' as ConfiguratorTab,
+    },
   ];
+  const passedReadinessCount = readinessChecks.filter((c) => c.ok).length;
+
+  const TABS: {
+    id: ConfiguratorTab;
+    step: number;
+    label: string;
+    icon: typeof Wand2;
+    ready: boolean;
+  }[] = [
+    { id: 'content', step: 1, label: 'Content', icon: Sparkles, ready: contentReady },
+    { id: 'visuals', step: 2, label: 'Visuals', icon: Palette, ready: Boolean(themeId) },
+    { id: 'audio', step: 3, label: 'Audio', icon: AudioLines, ready: audioReady },
+    {
+      id: 'export',
+      step: 4,
+      label: 'Export',
+      icon: Film,
+      ready: passedReadinessCount === readinessChecks.length,
+    },
+  ];
+
+  const activeTabIndex = Math.max(
+    0,
+    TABS.findIndex((t) => t.id === configuratorTab),
+  );
+  const prevTab = activeTabIndex > 0 ? TABS[activeTabIndex - 1] : null;
+  const nextTab = activeTabIndex < TABS.length - 1 ? TABS[activeTabIndex + 1] : null;
 
   return (
     <aside className="flex h-full flex-col border-b border-[#E5E3DC] bg-[#F3F1EC] text-[#18181B] lg:border-r lg:border-b-0 dark:border-[#2F2F2C] dark:bg-[#1B1B19] dark:text-[#F4F3EE]">
-      {/* Sidebar Header + Inline Project Name + Tabs */}
-      <div className="border-b border-[#E5E3DC] px-4 pt-4 pb-3 dark:border-[#2F2F2C]">
-        <div className="mb-3 flex items-center justify-between gap-2">
+      {/* Sidebar Header + Inline Project Name + Step Readiness Tabs */}
+      <div className="border-b border-[#E5E3DC] px-4 pt-3.5 pb-3 dark:border-[#2F2F2C]">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-medium text-[#0F766E] dark:text-[#34D399]">
-              Reel Configurator
+            <p className="font-code text-[10px] font-semibold tabular-nums text-[#0F766E] dark:text-[#34D399]">
+              Step {activeTabIndex + 1} of {TABS.length} · {passedReadinessCount}/{readinessChecks.length} checks ready
             </p>
             {isEditingName ? (
               <input
@@ -634,26 +773,36 @@ export function ReelConfiguratorSidebar({
             )}
           </div>
           <span className="shrink-0 font-code text-[10px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
-            @deen.and.tech
+            {durationSec}s · {resolution}
           </span>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 rounded-xl border border-[#E5E3DC] bg-[#EAE7DF]/70 p-1 dark:border-[#2F2F2C] dark:bg-[#141413]">
+        <div
+          role="tablist"
+          aria-label="Reel creation workflow steps"
+          className="grid grid-cols-4 gap-1 rounded-xl border border-[#E5E3DC] bg-[#EAE7DF]/70 p-1 dark:border-[#2F2F2C] dark:bg-[#141413]"
+        >
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = configuratorTab === t.id;
             return (
               <button
                 key={t.id}
+                role="tab"
                 type="button"
+                aria-selected={active}
                 onClick={() => setConfiguratorTab(t.id)}
-                className={`flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                className={`relative flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
                   active
                     ? 'bg-white text-[#0F766E] shadow-2xs dark:bg-[#262623] dark:text-[#34D399]'
                     : 'text-[#6B6A65] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-[#F4F3EE]'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                {t.ready && !active ? (
+                  <Check className="h-3 w-3 shrink-0 text-[#0F766E] dark:text-[#34D399]" />
+                ) : (
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                )}
                 <span>{t.label}</span>
               </button>
             );
@@ -755,35 +904,69 @@ export function ReelConfiguratorSidebar({
               </div>
             </section>
 
-            {/* Sacred Source & Citation Verifier */}
+            {/* Sacred Source & Citation Verifier (with inline Isnad badge + Dossier link) */}
             <section className="space-y-3 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                   <BookOpenCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
-                  <span>Source &amp; Citation Verifier</span>
+                  <span>Source &amp; Citation</span>
                 </span>
-                <span
-                  className={`inline-flex items-center gap-1 font-code text-[10px] font-semibold ${
-                    citation.status === 'verified'
-                      ? 'text-[#0F766E] dark:text-[#34D399]'
-                      : citation.status === 'warning'
-                        ? 'text-amber-700 dark:text-amber-300'
-                        : 'text-[#8D8B84]'
-                  }`}
-                >
-                  {citation.status === 'verified' ? (
-                    <ShieldCheck className="h-3 w-3" />
-                  ) : citation.status === 'warning' ? (
-                    <AlertTriangle className="h-3 w-3" />
-                  ) : null}
-                  <span>
-                    {citation.status === 'verified'
-                      ? 'Verified'
-                      : citation.status === 'warning'
-                        ? 'Review'
-                        : 'Unchecked'}
-                  </span>
-                </span>
+                {citation.sourceType !== 'none' ? (
+                  <IsnadVerificationBadge
+                    tier={
+                      citation.status === 'verified'
+                        ? matchedNarrator?.reliabilityTier ??
+                          (citation.sourceType === 'quran' ? 'mutawatir' : 'thiqah')
+                        : 'review'
+                    }
+                    reliabilityLabel={
+                      citation.gradingLabel ||
+                      (citation.status === 'verified'
+                        ? 'Verified reference'
+                        : 'Awaiting citation check')
+                    }
+                    provenance="curated"
+                    isPending={citation.status === 'unverified'}
+                    verdictCount={matchedNarrator?.verdicts.length ?? 0}
+                    teacherCount={matchedNarrator?.teachers.length ?? 0}
+                    studentCount={matchedNarrator?.students.length ?? 0}
+                    checkedAt={citation.checkedAt ?? undefined}
+                  />
+                ) : (
+                  <span className="font-code text-[10px] text-[#8D8B84]">Optional</span>
+                )}
+              </div>
+
+              {/* Quick 1-Click Verified Starter Sources */}
+              <div className="space-y-1">
+                <p className="text-[10px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
+                  Quick load verified source
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {starterSources.map((src) => {
+                    const selected =
+                      citation.reference.toLowerCase() === src.reference.toLowerCase();
+                    const shortLabel = src.reference
+                      .replace('Surah Ta-Ha (20:114)', 'Quran 20:114')
+                      .replace('Surah Ash-Sharh (94:5–6)', 'Quran 94:5–6')
+                      .replace('Sahih al-Bukhari ', 'Bukhari ')
+                      .replace('Sahih Muslim ', 'Muslim ');
+                    return (
+                      <button
+                        key={src.id}
+                        type="button"
+                        onClick={() => handleApplyStarterSource(src)}
+                        className={`cursor-pointer rounded-md border px-2 py-0.5 font-code text-[10px] font-semibold transition whitespace-nowrap ${
+                          selected
+                            ? 'border-[#0F766E] bg-[#0F766E]/12 text-[#0F766E] dark:border-[#34D399] dark:bg-[#10B981]/15 dark:text-[#34D399]'
+                            : 'border-[#E5E3DC] bg-[#FAF9F5] text-[#52524E] hover:border-[#0F766E]/50 hover:text-[#18181B] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#C5C3BC]'
+                        }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="grid grid-cols-4 gap-1">
@@ -902,22 +1085,52 @@ export function ReelConfiguratorSidebar({
                       )}
                     </div>
                   )}
+
+                  {onOpenDossier && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDossier(citation.reference || headline)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#3953BD]/35 bg-[#3953BD]/8 px-3 py-2 text-left text-[11px] font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/14 dark:border-[#B9C3FF]/35 dark:bg-[#3953BD]/18 dark:text-[#B9C3FF]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {matchedNarrator
+                            ? `Inspect ${matchedNarrator.name.replace(/^Imam\s+/, '').split(' ibn ')[0]} & Parallels`
+                            : 'Open Narrator Bio & Parallels'}
+                        </span>
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                    </button>
+                  )}
                 </>
               )}
             </section>
 
-            {/* 60-Second Multi-Scene Chapters & Duration Presets */}
-            <section className="space-y-2.5 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
-              <div className="flex items-center justify-between gap-2">
+            {/* Collapsible: Chapter Arc & Duration Presets */}
+            <section className="rounded-xl border border-[#E5E3DC] bg-white dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <button
+                type="button"
+                onClick={() => toggleSection('chapters')}
+                aria-expanded={openSections.chapters}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+              >
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                   <Layers className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
-                  <span>60s Chapter Arc</span>
+                  <span>Chapter Arc</span>
                 </span>
-                <span className="font-code text-[11px] font-semibold text-[#0F766E] tabular-nums dark:text-[#34D399]">
-                  {durationSec}s · {chapters.length} chapters
+                <span className="inline-flex items-center gap-2 font-code text-[11px] text-[#6B6A65] tabular-nums dark:text-[#A1A09A]">
+                  <span>{durationSec}s · {chapters.length} scenes</span>
+                  {openSections.chapters ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
                 </span>
-              </div>
+              </button>
 
+              {openSections.chapters && (
+                <div className="space-y-2.5 border-t border-[#E5E3DC] px-3.5 pt-3 pb-3.5 dark:border-[#2F2F2C]">
               <div className="grid grid-cols-4 gap-1.5">
                 {([15, 30, 45, 60] as const).map((sec) => (
                   <button
@@ -983,19 +1196,35 @@ export function ReelConfiguratorSidebar({
                   </div>
                 ))}
               </div>
+                </div>
+              )}
             </section>
 
-            {/* Horizontal Live Template Selector */}
-            <section>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
-                  Visual Template
+            {/* Collapsible: Visual Template Selector */}
+            <section className="rounded-xl border border-[#E5E3DC] bg-white dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <button
+                type="button"
+                onClick={() => toggleSection('templates')}
+                aria-expanded={openSections.templates}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#8A6A00] dark:text-[#E5C457]" />
+                  <span>Visual Template</span>
                 </span>
-                <span className="text-[11px] text-[#6B6A65] dark:text-[#A1A09A]">
-                  Scroll · Live 9:16 thumbnails
+                <span className="inline-flex max-w-[55%] items-center gap-2 text-[11px] text-[#6B6A65] dark:text-[#A1A09A]">
+                  <span className="truncate">{activeTemplateName}</span>
+                  {openSections.templates ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  )}
                 </span>
-              </div>
-              <div className="flex gap-2.5 overflow-x-auto pb-2">
+              </button>
+
+              {openSections.templates && (
+              <div className="border-t border-[#E5E3DC] px-3.5 pt-3 pb-2.5 dark:border-[#2F2F2C]">
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
                 {orderedTemplates.map((tpl) => (
                   <TemplateThumbnailCard
                     key={tpl.id}
@@ -1024,14 +1253,37 @@ export function ReelConfiguratorSidebar({
                   />
                 ))}
               </div>
+              </div>
+              )}
             </section>
 
-            {/* Consistent Character & Auto-Captions */}
-            <section className="space-y-3 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
-              <div className="flex items-center justify-between">
+            {/* Collapsible: Consistent Character & Auto-Captions */}
+            <section className="rounded-xl border border-[#E5E3DC] bg-white dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <button
+                type="button"
+                onClick={() => toggleSection('character')}
+                aria-expanded={openSections.character}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+              >
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
                   <UserCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
-                  <span>Character Consistency</span>
+                  <span>Character &amp; Captions</span>
+                </span>
+                <span className="inline-flex items-center gap-2 font-code text-[11px] text-[#6B6A65] dark:text-[#A1A09A]">
+                  <span>{autoCaptionsEnabled ? `Captions ON · ${captions.length}` : 'Captions OFF'}</span>
+                  {openSections.character ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </span>
+              </button>
+
+              {openSections.character && (
+              <div className="space-y-3 border-t border-[#E5E3DC] p-3.5 dark:border-[#2F2F2C]">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
+                  Consistent presenter avatar
                 </span>
                 <button
                   type="button"
@@ -1223,6 +1475,8 @@ export function ReelConfiguratorSidebar({
                     </div>
                   )}
                 </div>
+              )}
+              </div>
               )}
             </section>
           </>
@@ -1646,6 +1900,53 @@ export function ReelConfiguratorSidebar({
 
         {configuratorTab === 'export' && (
           <>
+            {/* Pre-Export Readiness Checklist */}
+            <section className="space-y-2.5 rounded-xl border border-[#E5E3DC] bg-white p-3.5 dark:border-[#2F2F2C] dark:bg-[#21211F]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                  <span>Pre-Export Readiness</span>
+                </span>
+                <span className="font-code text-[11px] font-semibold tabular-nums text-[#0F766E] dark:text-[#34D399]">
+                  {passedReadinessCount}/{readinessChecks.length} ready
+                </span>
+              </div>
+              <ul className="divide-y divide-[#E5E3DC] text-xs dark:divide-[#2F2F2C]">
+                {readinessChecks.map((check) => (
+                  <li
+                    key={check.id}
+                    className="flex items-center justify-between gap-2 py-1.5"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      {check.ok ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#0F766E] dark:text-[#34D399]" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+                      )}
+                      <span
+                        className={`truncate text-[11px] ${
+                          check.ok
+                            ? 'text-[#18181B] dark:text-[#F4F3EE]'
+                            : 'font-medium text-amber-800 dark:text-amber-200'
+                        }`}
+                      >
+                        {check.label}
+                      </span>
+                    </span>
+                    {!check.ok && (
+                      <button
+                        type="button"
+                        onClick={() => setConfiguratorTab(check.tab)}
+                        className="shrink-0 cursor-pointer text-[11px] font-semibold text-[#0F766E] hover:underline dark:text-[#34D399]"
+                      >
+                        Fix
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+
             <section className="space-y-4 rounded-xl border border-[#E5E3DC] bg-white p-4 dark:border-[#2F2F2C] dark:bg-[#21211F]">
               <div className="flex items-center gap-2">
                 <Sliders className="h-4 w-4 text-[#0F766E] dark:text-[#34D399]" />
@@ -1933,6 +2234,45 @@ export function ReelConfiguratorSidebar({
               )}
             </div>
           </>
+        )}
+      </div>
+
+      {/* Guided Step Navigation Footer */}
+      <div className="flex items-center justify-between gap-2 border-t border-[#E5E3DC] bg-white/90 px-4 py-2.5 dark:border-[#2F2F2C] dark:bg-[#1B1B19]">
+        {prevTab ? (
+          <button
+            type="button"
+            onClick={() => setConfiguratorTab(prevTab.id)}
+            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#0F766E] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{prevTab.label}</span>
+          </button>
+        ) : (
+          <span className="font-code text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
+            Start here
+          </span>
+        )}
+
+        {nextTab ? (
+          <button
+            type="button"
+            onClick={() => setConfiguratorTab(nextTab.id)}
+            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0D655E] dark:bg-[#10B981] dark:text-[#042F2E]"
+          >
+            <span>Next: {nextTab.label}</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={isRendering ? onCancelRender : onGenerateReel}
+            disabled={!isRendering && exportFormat === 'mov' && !ffmpegAvailable}
+            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0D655E] disabled:opacity-50 dark:bg-[#10B981] dark:text-[#042F2E]"
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            <span>{isRendering ? `${renderProgress}%` : 'Generate Reel'}</span>
+          </button>
         )}
       </div>
 

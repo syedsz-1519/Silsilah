@@ -1,11 +1,14 @@
 import {
+  BookOpenCheck,
   CheckCircle2,
   Cloud,
   Eye,
   Film,
+  GitBranch,
   Globe2,
   Layers,
   Loader2,
+  MoreHorizontal,
   Pause,
   Play,
   ShieldCheck,
@@ -51,6 +54,7 @@ import {
   type FrameScrubberHandle,
   type ScrubberKeyframe,
 } from './FrameScrubberBar';
+import { NarratorBiographyModal } from './NarratorBiographyModal';
 import { ReelConfiguratorSidebar } from './ReelConfiguratorSidebar';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -135,6 +139,7 @@ export function SplitScreenStudio({
     renderStepMessage,
     renderedOutput,
     patchConfig,
+    patchCitation,
     setVoiceoverDataUrl,
     setRenderState,
     addHistoryEntry,
@@ -146,12 +151,16 @@ export function SplitScreenStudio({
   const [safeZoneVisible, setSafeZoneVisible] = useState(true);
   const [isPlaying, setIsPlaying] = useState(true);
   const [committedFrame, setCommittedFrame] = useState(0);
+  const [dossierOpen, setDossierOpen] = useState(false);
+  const [dossierInitialQuery, setDossierInitialQuery] = useState('');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gsapViewportRef = useRef<BroadcastGSAPViewportHandle | null>(null);
   const scrubberRef = useRef<FrameScrubberHandle | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const loadedAvatarImgRef = useRef<HTMLImageElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   const liveFrameRef = useRef<number>(0);
   const isPlayingRef = useRef<boolean>(true);
@@ -160,6 +169,24 @@ export function SplitScreenStudio({
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return undefined;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   useEffect(() => {
     if (!customAvatarDataUrl) {
@@ -706,6 +733,10 @@ export function SplitScreenStudio({
           currentTimeSec={committedFrame / fps}
           onSeekTime={handleSeekTime}
           onOpenLineage={onOpenLineage}
+          onOpenDossier={(query) => {
+            setDossierInitialQuery(query || citation.reference || headline);
+            setDossierOpen(true);
+          }}
         />
       </div>
 
@@ -1065,12 +1096,13 @@ export function SplitScreenStudio({
           )}
         </div>
 
-        {/* Sticky Centered Floating Glass Action Bar */}
-        <div className="sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-[#E5E3DC] bg-white/90 px-3 py-2 shadow-lg backdrop-blur-xl dark:border-[#2F2F2C] dark:bg-[#21211F]/90">
+        {/* Streamlined Floating Stage Action Bar */}
+        <div className="sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-[#E5E3DC] bg-white/92 px-2.5 py-2 shadow-lg backdrop-blur-xl dark:border-[#2F2F2C] dark:bg-[#21211F]/92">
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:bg-[#F3F1EC] dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
+            aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:bg-[#F3F1EC] whitespace-nowrap shrink-0 dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
           >
             {isPlaying ? (
               <>
@@ -1085,22 +1117,11 @@ export function SplitScreenStudio({
             )}
           </button>
 
-          {onOpenAudit && (
-            <button
-              type="button"
-              onClick={onOpenAudit}
-              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#0F766E]/50 hover:bg-[#F3F1EC] dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-emerald-400" />
-              <span className="hidden sm:inline">Audit</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => void handleGenerateReel()}
             disabled={isRendering}
-            className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-xl bg-[#0F766E] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0D655E] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#10B981] dark:text-[#042F2E] dark:hover:bg-[#34D399]"
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-xl bg-[#0F766E] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0D655E] disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 dark:bg-[#10B981] dark:text-[#042F2E] dark:hover:bg-[#34D399]"
           >
             {isRendering ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1110,7 +1131,7 @@ export function SplitScreenStudio({
             <span>
               {isRendering
                 ? `Rendering ${renderProgress}%`
-                : 'One-Click Generate'}
+                : 'Generate Reel'}
             </span>
           </button>
 
@@ -1118,23 +1139,137 @@ export function SplitScreenStudio({
             <button
               type="button"
               onClick={onOpenPublishShare}
-              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#0F766E]/40 bg-[#0F766E]/10 px-3 py-1.5 text-xs font-semibold text-[#0F766E] transition hover:bg-[#0F766E]/15 whitespace-nowrap shrink-0 dark:border-[#34D399]/40 dark:bg-[#10B981]/15 dark:text-[#34D399]"
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#0F766E]/40 bg-[#0F766E]/10 px-3 py-1.5 text-xs font-semibold text-[#0F766E] transition hover:bg-[#0F766E]/15 whitespace-nowrap shrink-0 dark:border-[#34D399]/40 dark:bg-[#10B981]/15 dark:text-[#34D399]"
             >
               <Globe2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Publish &amp; Share</span>
+              <span className="hidden sm:inline">Share</span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenCloudReels}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#0F766E]/50 hover:bg-[#F3F1EC] dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
-          >
-            <Cloud className="h-3.5 w-3.5 text-[#0F766E] dark:text-emerald-400" />
-            <span className="hidden sm:inline">Cloud Reels</span>
-          </button>
+          {/* Consolidated Studio Tools Menu */}
+          <div ref={moreMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              aria-expanded={moreMenuOpen}
+              aria-haspopup="menu"
+              aria-label="More studio tools"
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E3DC] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#18181B] transition hover:border-[#0F766E]/50 hover:bg-[#F3F1EC] whitespace-nowrap shrink-0 dark:border-[#343430] dark:bg-[#1B1B19] dark:text-[#F4F3EE] dark:hover:bg-[#2B2B28]"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              <span className="hidden sm:inline">Tools</span>
+            </button>
+
+            <AnimatePresence>
+              {moreMenuOpen && (
+                <motion.div
+                  role="menu"
+                  initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                  transition={{ duration: 0.12 }}
+                  className="absolute right-0 bottom-full mb-2 w-52 overflow-hidden rounded-xl border border-[#E5E3DC] bg-white p-1.5 shadow-xl dark:border-[#2F2F2C] dark:bg-[#21211F]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setDossierInitialQuery(citation.reference || headline);
+                      setDossierOpen(true);
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#18181B] transition hover:bg-[#F3F1EC] dark:text-[#F4F3EE] dark:hover:bg-[#2F2F2C]"
+                  >
+                    <BookOpenCheck className="h-3.5 w-3.5 text-[#3953BD] dark:text-[#B9C3FF]" />
+                    <span>Scholar Dossier</span>
+                  </button>
+
+                  {onOpenLineage && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenLineage();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#18181B] transition hover:bg-[#F3F1EC] dark:text-[#F4F3EE] dark:hover:bg-[#2F2F2C]"
+                    >
+                      <GitBranch className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                      <span>Lineage Explorer</span>
+                    </button>
+                  )}
+
+                  {onOpenAudit && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenAudit();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#18181B] transition hover:bg-[#F3F1EC] dark:text-[#F4F3EE] dark:hover:bg-[#2F2F2C]"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#34D399]" />
+                      <span>QA Audit Checklist</span>
+                    </button>
+                  )}
+
+                  <div className="my-1 border-t border-[#E5E3DC] dark:border-[#2F2F2C]" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenCloudReels();
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#18181B] transition hover:bg-[#F3F1EC] dark:text-[#F4F3EE] dark:hover:bg-[#2F2F2C]"
+                  >
+                    <Cloud className="h-3.5 w-3.5 text-[#0F766E] dark:text-emerald-400" />
+                    <span>Cloud Reels &amp; Links</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </main>
+
+      <NarratorBiographyModal
+        isOpen={dossierOpen}
+        onClose={() => setDossierOpen(false)}
+        mode="studio"
+        initialQuery={dossierInitialQuery || citation.reference || headline}
+        chainContext={lineage.attributionChain}
+        activeCitation={{
+          sourceType: citation.sourceType,
+          reference: citation.reference,
+          arabicText: citation.arabicVerifiedText || arabicText,
+          translationSnippet: citation.translationSnippet,
+          gradingLabel: citation.gradingLabel,
+          sourceUrl: citation.sourceUrl,
+        }}
+        onApplyCrossReference={(payload) => {
+          patchCitation({
+            sourceType: payload.sourceType,
+            reference: payload.reference,
+            status: 'verified',
+            arabicVerifiedText: payload.arabicText,
+            translationSnippet: payload.translationSnippet,
+            gradingLabel: payload.gradingLabel,
+            sourceUrl: payload.sourceUrl,
+            checkedAt: new Date().toISOString(),
+          });
+          if (payload.arabicText) {
+            patchConfig({ arabicText: payload.arabicText });
+          }
+          addToast({
+            kind: 'success',
+            title: 'Cross-Reference Applied',
+            message: `Loaded ${payload.reference} into the active reel.`,
+          });
+        }}
+      />
     </div>
   );
 }
