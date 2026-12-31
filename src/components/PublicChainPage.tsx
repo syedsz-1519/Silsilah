@@ -27,6 +27,10 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GSAP_PRESET_TEMPLATES } from '../data/gsapTemplates';
 import { STUDIO_CURATED_THEMES } from '../data/studioPresets';
+import {
+  buildIsnadSwimlaneGraph,
+  type IsnadSwimlaneNode,
+} from '../engine/isnadSwimlaneGraph';
 import { exportIsnadPdfReport } from '../engine/isnadPdfExporter';
 import {
   buildSilsilahTree,
@@ -49,6 +53,8 @@ import {
   BroadcastGSAPViewport,
   type BroadcastGSAPViewportHandle,
 } from './BroadcastGSAPViewport';
+import { IsnadSwimlaneGraph } from './IsnadSwimlaneGraph';
+import { IsnadVerificationBadge } from './IsnadVerificationBadge';
 import { NarratorBiographyModal } from './NarratorBiographyModal';
 import { PublishShareModal } from './PublishShareModal';
 
@@ -208,6 +214,8 @@ export function PublicChainPage({
   const [shareOpen, setShareOpen] = useState(false);
   const [dossierOpen, setDossierOpen] = useState(false);
   const [dossierQuery, setDossierQuery] = useState('');
+  const [activeGraphTab, setActiveGraphTab] = useState<'isnad' | 'attribution'>('attribution');
+  const [selectedIsnadNodeId, setSelectedIsnadNodeId] = useState<string>('');
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string>('active-current-reel');
   const [zoomTransform, setZoomTransform] = useState({ x: 80, y: 180, k: 0.85 });
@@ -218,6 +226,7 @@ export function PublicChainPage({
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const prevNodePosRef = useRef<Map<string, { left: number; top: number }>>(new Map());
   const didFitRef = useRef(false);
+  const didInitTabForChainRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -225,6 +234,7 @@ export function PublicChainPage({
     setNotFound(false);
     setVerifiedInfo(null);
     didFitRef.current = false;
+    didInitTabForChainRef.current = null;
 
     void getSharedChain(chainId)
       .then((result) => {
@@ -383,9 +393,78 @@ export function PublicChainPage({
     return match?.data ?? fullTree;
   }, [fullTree, layoutNodes, selectedNodeId]);
 
-  // Attach D3 zoom/pan when SVG is ready
+  const isnadGraph = useMemo(
+    () =>
+      buildIsnadSwimlaneGraph({
+        reelTitle: chain?.title ?? 'Published Reel',
+        headline: chain?.headline ?? '',
+        citationRef: chain?.citationRef ?? '',
+        citationStatus: effectiveStatus,
+        arabicText: effectiveArabic,
+        attributionChain: chain?.attributionChain ?? ['Silsilah Root Library'],
+      }),
+    [chain, effectiveArabic, effectiveStatus],
+  );
+
+  // Default to the Tabaqat narrator graph once per loaded chain when curated data matches
   useEffect(() => {
-    if (embedMode || !chain || !svgRef.current) return undefined;
+    if (!chain) return;
+    if (didInitTabForChainRef.current === chain.chainId) return;
+    didInitTabForChainRef.current = chain.chainId;
+    setSelectedIsnadNodeId(isnadGraph.defaultSelectedId);
+    setActiveGraphTab(isnadGraph.isCuratedMatch ? 'isnad' : 'attribution');
+  }, [chain, isnadGraph.defaultSelectedId, isnadGraph.isCuratedMatch]);
+
+  const selectedIsnadNode = useMemo<IsnadSwimlaneNode | null>(() => {
+    if (isnadGraph.nodes.length === 0) return null;
+    return (
+      isnadGraph.nodes.find((n) => n.id === selectedIsnadNodeId) ??
+      isnadGraph.nodes.find((n) => n.id === isnadGraph.defaultSelectedId) ??
+      isnadGraph.nodes[0]
+    );
+  }, [isnadGraph.defaultSelectedId, isnadGraph.nodes, selectedIsnadNodeId]);
+
+  const isnadNeighbors = useMemo(() => {
+    if (!selectedIsnadNode) return { upstream: [] as IsnadSwimlaneNode[], downstream: [] as IsnadSwimlaneNode[] };
+    const nodeById = new Map(isnadGraph.nodes.map((n) => [n.id, n]));
+    const upstream: IsnadSwimlaneNode[] = [];
+    const downstream: IsnadSwimlaneNode[] = [];
+    for (const edge of isnadGraph.edges) {
+      if (edge.targetId === selectedIsnadNode.id) {
+        const src = nodeById.get(edge.sourceId);
+        if (src) upstream.push(src);
+      } else if (edge.sourceId === selectedIsnadNode.id) {
+        const tgt = nodeById.get(edge.targetId);
+        if (tgt) downstream.push(tgt);
+      }
+    }
+    return { upstream, downstream };
+  }, [isnadGraph.edges, isnadGraph.nodes, selectedIsnadNode]);
+
+  const handleOpenIsnadBiography = useCallback(
+    (node: IsnadSwimlaneNode) => {
+      const targetQuery =
+        node.provenance === 'reel'
+          ? chain?.citationRef || chain?.headline || node.fullName
+          : node.narratorRecord?.name || node.fullName;
+      setDossierQuery(targetQuery);
+      setDossierOpen(true);
+    },
+    [chain?.citationRef, chain?.headline],
+  );
+
+  const handleSelectGraphTab = useCallback((nextTab: 'isnad' | 'attribution') => {
+    if (nextTab === 'attribution') {
+      didFitRef.current = false;
+    }
+    setActiveGraphTab(nextTab);
+  }, []);
+
+  // Attach D3 zoom/pan when Attribution Tree SVG is mounted
+  useEffect(() => {
+    if (embedMode || !chain || activeGraphTab !== 'attribution' || !svgRef.current) {
+      return undefined;
+    }
     const svgEl = svgRef.current;
     const behavior = d3
       .zoom<SVGSVGElement, unknown>()
@@ -411,7 +490,7 @@ export function PublicChainPage({
     return () => {
       sel.on('.zoom', null);
     };
-  }, [chain, embedMode]);
+  }, [activeGraphTab, chain, embedMode]);
 
   const handleFitTree = useCallback(() => {
     const svgEl = svgRef.current;
@@ -454,11 +533,19 @@ export function PublicChainPage({
   }, [layoutNodes, prefersReducedMotion]);
 
   useEffect(() => {
-    if (embedMode || !chain || didFitRef.current || layoutNodes.length === 0) return;
+    if (
+      embedMode ||
+      !chain ||
+      activeGraphTab !== 'attribution' ||
+      didFitRef.current ||
+      layoutNodes.length === 0
+    ) {
+      return;
+    }
     didFitRef.current = true;
     const timer = window.setTimeout(() => handleFitTree(), 60);
     return () => window.clearTimeout(timer);
-  }, [chain, embedMode, handleFitTree, layoutNodes.length]);
+  }, [activeGraphTab, chain, embedMode, handleFitTree, layoutNodes.length]);
 
   const handleZoomBy = (factor: number) => {
     const svgEl = svgRef.current;
@@ -961,320 +1048,505 @@ export function PublicChainPage({
           </div>
         </section>
 
-        {/* Interactive Read-Only Silsilah Isnad Lineage Tree */}
+        {/* Interactive Read-Only Silsilah Isnad Lineage & Tabaqat Graph */}
         <section id="lineage" className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E5E3DC] pb-4 dark:border-[#2F2F2C]">
-            <div>
-              <h2 className="font-headline text-xl font-semibold tracking-tight text-[#18181B] dark:text-[#F4F3EE]">
-                Interactive Attribution Chain (Isnad)
-              </h2>
-              <p className="mt-1 text-xs text-[#6B6A65] dark:text-[#A1A09A]">
-                Click any node to inspect its role · Drag to pan · Scroll to zoom
+          <div className="flex flex-col gap-3 border-b border-[#E5E3DC] pb-4 lg:flex-row lg:items-end lg:justify-between dark:border-[#2F2F2C]">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="font-headline text-xl font-semibold tracking-tight text-[#18181B] dark:text-[#F4F3EE]">
+                  Interactive Attribution Chain (Isnad)
+                </h2>
+                <div
+                  role="tablist"
+                  aria-label="Chain visualization mode"
+                  className="inline-flex rounded-xl border border-[#E5E3DC] bg-[#F3F1EC] p-0.5 dark:border-[#2F2F2C] dark:bg-[#1E1E1B]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-isnad-tabaqat"
+                    aria-selected={activeGraphTab === 'isnad'}
+                    aria-controls="panel-isnad-graph"
+                    onClick={() => handleSelectGraphTab('isnad')}
+                    className={`min-h-[30px] cursor-pointer rounded-[10px] px-3 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none whitespace-nowrap ${
+                      activeGraphTab === 'isnad'
+                        ? 'bg-white text-[#18181B] shadow-xs dark:bg-[#2A2A26] dark:text-[#F4F3EE]'
+                        : 'text-[#6B6A65] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-[#F4F3EE]'
+                    }`}
+                  >
+                    Narrator Isnad (Tabaqat)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-attribution-tree"
+                    aria-selected={activeGraphTab === 'attribution'}
+                    aria-controls="panel-isnad-graph"
+                    onClick={() => handleSelectGraphTab('attribution')}
+                    className={`min-h-[30px] cursor-pointer rounded-[10px] px-3 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none whitespace-nowrap ${
+                      activeGraphTab === 'attribution'
+                        ? 'bg-white text-[#18181B] shadow-xs dark:bg-[#2A2A26] dark:text-[#F4F3EE]'
+                        : 'text-[#6B6A65] hover:text-[#18181B] dark:text-[#A1A09A] dark:hover:text-[#F4F3EE]'
+                    }`}
+                  >
+                    Reel Attribution Tree
+                  </button>
+                </div>
+              </div>
+              <p className="text-xs text-[#6B6A65] dark:text-[#A1A09A]">
+                {activeGraphTab === 'isnad'
+                  ? 'Hover to preview generational grade · Click a narrator to focus, click again for full biography'
+                  : 'Click any node to inspect its role · Drag to pan · Scroll to zoom'}
               </p>
             </div>
             <p className="font-code text-xs tabular-nums text-[#6B6A65] dark:text-[#A1A09A]">
-              {layoutNodes.length} visible nodes · {chain.attributionChain.length} recorded links
+              {activeGraphTab === 'isnad'
+                ? `${isnadGraph.uniqueNarratorCount} ${isnadGraph.uniqueNarratorCount === 1 ? 'narrator' : 'narrators'} · ${isnadGraph.generationSpanCount} ${isnadGraph.generationSpanCount === 1 ? 'generation' : 'generations'}`
+                : `${layoutNodes.length} visible nodes · ${chain.attributionChain.length} recorded links`}
             </p>
           </div>
 
-          <div className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[#E5E3DC] bg-white lg:grid-cols-[1fr_300px] dark:border-[#2F2F2C] dark:bg-[#1B1B19]">
-            <div
-              ref={wrapRef}
-              className="relative h-[400px] overflow-hidden border-b border-[#E5E3DC] bg-[#FAF9F5] bg-[radial-gradient(#D5D1C8_1px,transparent_1px)] [background-size:24px_24px] lg:border-r lg:border-b-0 dark:border-[#2F2F2C] dark:bg-[#141413] dark:bg-[radial-gradient(#2A2A27_1px,transparent_1px)]"
-            >
-              <svg
-                ref={svgRef}
-                role="img"
-                aria-label="Read-only interactive Silsilah Isnad lineage tree"
-                className="block h-full w-full cursor-grab touch-none active:cursor-grabbing"
-              >
-                <g
-                  transform={`translate(${zoomTransform.x}, ${zoomTransform.y}) scale(${zoomTransform.k})`}
-                >
-                  <g aria-hidden="true">
-                    <AnimatePresence initial={false}>
-                      {layoutLinks.map((link) => {
-                        const sId = link.source.data.id;
-                        const tId = link.target.data.id;
-                        const highlighted = activePath.has(sId) && activePath.has(tId);
-                        const dPath = linkGen(link) ?? '';
-                        const accent = getRoleAccent(link.target.data.nodeType);
-                        return (
-                          <motion.path
-                            key={`${sId}->${tId}`}
-                            fill="none"
-                            strokeLinecap="round"
-                            initial={
-                              prefersReducedMotion
-                                ? { opacity: 0, d: dPath, pathLength: 1 }
-                                : {
-                                    opacity: 0,
-                                    d: makePointLinkPath(link.source.y, link.source.x),
-                                    pathLength: 0,
-                                  }
-                            }
-                            animate={{
-                              d: dPath,
-                              opacity: highlighted ? 1 : 0.68,
-                              pathLength: 1,
-                              strokeWidth: highlighted ? 2.2 : 1.4,
-                            }}
-                            exit={
-                              prefersReducedMotion
-                                ? { opacity: 0 }
-                                : {
-                                    opacity: 0,
-                                    d: makePointLinkPath(link.source.y, link.source.x),
-                                    pathLength: 0,
-                                  }
-                            }
-                            transition={
-                              prefersReducedMotion
-                                ? REDUCED_FADE_TRANSITION
-                                : SUBTREE_SPRING
-                            }
-                            className={
-                              highlighted
-                                ? accent.edge
-                                : 'stroke-[#C9C5BC] dark:stroke-[#3A3A35]'
-                            }
-                          />
-                        );
-                      })}
-                    </AnimatePresence>
-                  </g>
-
-                  <g>
-                    <AnimatePresence initial={true}>
-                      {layoutNodes.map((pt) => {
-                        const d = pt.data;
-                        const accent = getRoleAccent(d.nodeType);
-                        const selected = selectedNodeId === d.id;
-                        const hasChildren =
-                          (d.children && d.children.length > 0) ||
-                          hiddenChildCounts.has(d.id);
-                        const collapsed = hiddenChildCounts.has(d.id);
-                        const hiddenCount = hiddenChildCounts.get(d.id) ?? 0;
-
-                        const left = pt.y - NODE_W / 2;
-                        const top = pt.x - NODE_H / 2;
-                        const parentPrev = pt.parent
-                          ? prevNodePosRef.current.get(pt.parent.data.id)
-                          : undefined;
-                        const originLeft = pt.parent
-                          ? (parentPrev?.left ?? pt.parent.y - NODE_W / 2)
-                          : left - 20;
-                        const originTop = pt.parent
-                          ? (parentPrev?.top ?? pt.parent.x - NODE_H / 2)
-                          : top;
-
-                        return (
-                          <motion.g
-                            key={d.id}
-                            data-node-interactive="true"
-                            initial={
-                              prefersReducedMotion
-                                ? { opacity: 0, x: left, y: top }
-                                : {
-                                    opacity: 0,
-                                    x: originLeft,
-                                    y: originTop,
-                                    scale: 0.72,
-                                  }
-                            }
-                            animate={{ opacity: 1, x: left, y: top, scale: 1 }}
-                            exit={
-                              prefersReducedMotion
-                                ? { opacity: 0 }
-                                : {
-                                    opacity: 0,
-                                    x: pt.parent ? pt.parent.y - NODE_W / 2 : left,
-                                    y: pt.parent ? pt.parent.x - NODE_H / 2 : top,
-                                    scale: 0.72,
-                                  }
-                            }
-                            transition={
-                              prefersReducedMotion
-                                ? REDUCED_FADE_TRANSITION
-                                : SUBTREE_SPRING
-                            }
-                            style={{ transformOrigin: `${NODE_W / 2}px ${NODE_H / 2}px` }}
-                          >
-                            <foreignObject
-                              width={NODE_W}
-                              height={NODE_H}
-                              className="overflow-visible"
-                            >
-                              <div className="relative h-full w-full">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedNodeId(d.id)}
-                                  className={`flex h-full w-full cursor-pointer flex-col justify-between rounded-xl border px-3 py-2 text-left transition-shadow focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none ${
-                                    selected
-                                      ? `${accent.border} bg-white shadow-md dark:bg-[#232320]`
-                                      : 'border-[#E5E3DC] bg-white/95 hover:shadow-xs dark:border-[#2F2F2C] dark:bg-[#1B1B19]/95'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span
-                                      className={`inline-flex items-center gap-1 text-[10px] font-semibold ${accent.text}`}
-                                    >
-                                      <NodeGlyph nodeType={d.nodeType} />
-                                      <span className="truncate">
-                                        {getRoleLabel(d.nodeType)}
-                                      </span>
-                                    </span>
-                                    <span className="font-code text-[10px] tabular-nums text-[#6B6A65] dark:text-[#A1A09A]">
-                                      D{pt.depth}
-                                    </span>
-                                  </div>
-                                  <div className="min-w-0">
-                                    <p className="truncate text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
-                                      {d.title}
-                                    </p>
-                                    <p className="truncate text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
-                                      {d.subtitle}
-                                    </p>
-                                  </div>
-                                </button>
-
-                                {hasChildren && (
-                                  <motion.button
-                                    type="button"
-                                    whileHover={prefersReducedMotion ? undefined : { scale: 1.12 }}
-                                    whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setCollapsedIds((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(d.id)) next.delete(d.id);
-                                        else next.add(d.id);
-                                        return next;
-                                      });
-                                    }}
-                                    aria-label={
-                                      collapsed
-                                        ? `Expand ${d.title}`
-                                        : `Collapse ${d.title}`
-                                    }
-                                    className="absolute top-1/2 -right-3 flex h-6 min-w-[24px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-[#D5D1C8] bg-[#FAF9F5] px-1 font-code text-[10px] font-semibold tabular-nums text-[#52524E] dark:border-[#3E3E38] dark:bg-[#232320] dark:text-[#D1CFC7]"
-                                  >
-                                    {collapsed ? `+${hiddenCount}` : '−'}
-                                  </motion.button>
-                                )}
-                              </div>
-                            </foreignObject>
-                          </motion.g>
-                        );
-                      })}
-                    </AnimatePresence>
-                  </g>
-                </g>
-              </svg>
-
-              {/* Floating Accessible Zoom Controls */}
-              <div
-                role="toolbar"
-                aria-label="Tree zoom controls"
-                data-node-interactive="true"
-                className="absolute right-3 bottom-3 z-10 flex flex-col items-center gap-1 rounded-xl border border-[#E5E3DC] bg-white/92 p-1 shadow-md backdrop-blur-md dark:border-[#2F2F2C] dark:bg-[#1B1B19]/92"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleZoomBy(1.22)}
-                  disabled={zoomTransform.k >= 1.88}
-                  aria-label="Zoom in"
-                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#18181B] hover:bg-[#F3F1EC] disabled:opacity-40 dark:text-[#F4F3EE] dark:hover:bg-[#2A2A26]"
-                >
-                  <ZoomIn className="h-4 w-4" />
-                </button>
-                <span className="font-code text-[10px] font-semibold tabular-nums text-[#6B6A65] dark:text-[#A1A09A]">
-                  {Math.round(zoomTransform.k * 100)}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleZoomBy(0.82)}
-                  disabled={zoomTransform.k <= 0.42}
-                  aria-label="Zoom out"
-                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#18181B] hover:bg-[#F3F1EC] disabled:opacity-40 dark:text-[#F4F3EE] dark:hover:bg-[#2A2A26]"
-                >
-                  <ZoomOut className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleFitTree}
-                  aria-label="Fit tree to view"
-                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#52524E] hover:bg-[#F3F1EC] dark:text-[#A1A09A] dark:hover:bg-[#2A2A26]"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetView}
-                  aria-label="Reset pan and zoom"
-                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#52524E] hover:bg-[#F3F1EC] dark:text-[#A1A09A] dark:hover:bg-[#2A2A26]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
+          <div
+            id="panel-isnad-graph"
+            role="tabpanel"
+            aria-labelledby={
+              activeGraphTab === 'isnad' ? 'tab-isnad-tabaqat' : 'tab-attribution-tree'
+            }
+            className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[#E5E3DC] bg-white lg:grid-cols-[1fr_300px] dark:border-[#2F2F2C] dark:bg-[#1B1B19]"
+          >
+            {activeGraphTab === 'isnad' ? (
+              <div className="relative h-[460px] overflow-hidden border-b border-[#E5E3DC] lg:border-r lg:border-b-0 dark:border-[#2F2F2C]">
+                <IsnadSwimlaneGraph
+                  graph={isnadGraph}
+                  selectedNodeId={selectedIsnadNode?.id ?? ''}
+                  onSelectNode={(node) => setSelectedIsnadNodeId(node.id)}
+                  onOpenBiography={handleOpenIsnadBiography}
+                />
               </div>
-            </div>
+            ) : (
+              <div
+                ref={wrapRef}
+                className="relative h-[400px] overflow-hidden border-b border-[#E5E3DC] bg-[#FAF9F5] bg-[radial-gradient(#D5D1C8_1px,transparent_1px)] [background-size:24px_24px] lg:border-r lg:border-b-0 dark:border-[#2F2F2C] dark:bg-[#141413] dark:bg-[radial-gradient(#2A2A27_1px,transparent_1px)]"
+              >
+                <svg
+                  ref={svgRef}
+                  role="img"
+                  aria-label="Read-only interactive Silsilah Isnad lineage tree"
+                  className="block h-full w-full cursor-grab touch-none active:cursor-grabbing"
+                >
+                  <g
+                    transform={`translate(${zoomTransform.x}, ${zoomTransform.y}) scale(${zoomTransform.k})`}
+                  >
+                    <g aria-hidden="true">
+                      <AnimatePresence initial={false}>
+                        {layoutLinks.map((link) => {
+                          const sId = link.source.data.id;
+                          const tId = link.target.data.id;
+                          const highlighted = activePath.has(sId) && activePath.has(tId);
+                          const dPath = linkGen(link) ?? '';
+                          const accent = getRoleAccent(link.target.data.nodeType);
+                          return (
+                            <motion.path
+                              key={`${sId}->${tId}`}
+                              fill="none"
+                              strokeLinecap="round"
+                              initial={
+                                prefersReducedMotion
+                                  ? { opacity: 0, d: dPath, pathLength: 1 }
+                                  : {
+                                      opacity: 0,
+                                      d: makePointLinkPath(link.source.y, link.source.x),
+                                      pathLength: 0,
+                                    }
+                              }
+                              animate={{
+                                d: dPath,
+                                opacity: highlighted ? 1 : 0.68,
+                                pathLength: 1,
+                                strokeWidth: highlighted ? 2.2 : 1.4,
+                              }}
+                              exit={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : {
+                                      opacity: 0,
+                                      d: makePointLinkPath(link.source.y, link.source.x),
+                                      pathLength: 0,
+                                    }
+                              }
+                              transition={
+                                prefersReducedMotion
+                                  ? REDUCED_FADE_TRANSITION
+                                  : SUBTREE_SPRING
+                              }
+                              className={
+                                highlighted
+                                  ? accent.edge
+                                  : 'stroke-[#C9C5BC] dark:stroke-[#3A3A35]'
+                              }
+                            />
+                          );
+                        })}
+                      </AnimatePresence>
+                    </g>
+
+                    <g>
+                      <AnimatePresence initial={true}>
+                        {layoutNodes.map((pt) => {
+                          const d = pt.data;
+                          const accent = getRoleAccent(d.nodeType);
+                          const selected = selectedNodeId === d.id;
+                          const hasChildren =
+                            (d.children && d.children.length > 0) ||
+                            hiddenChildCounts.has(d.id);
+                          const collapsed = hiddenChildCounts.has(d.id);
+                          const hiddenCount = hiddenChildCounts.get(d.id) ?? 0;
+
+                          const left = pt.y - NODE_W / 2;
+                          const top = pt.x - NODE_H / 2;
+                          const parentPrev = pt.parent
+                            ? prevNodePosRef.current.get(pt.parent.data.id)
+                            : undefined;
+                          const originLeft = pt.parent
+                            ? (parentPrev?.left ?? pt.parent.y - NODE_W / 2)
+                            : left - 20;
+                          const originTop = pt.parent
+                            ? (parentPrev?.top ?? pt.parent.x - NODE_H / 2)
+                            : top;
+
+                          return (
+                            <motion.g
+                              key={d.id}
+                              data-node-interactive="true"
+                              initial={
+                                prefersReducedMotion
+                                  ? { opacity: 0, x: left, y: top }
+                                  : {
+                                      opacity: 0,
+                                      x: originLeft,
+                                      y: originTop,
+                                      scale: 0.72,
+                                    }
+                              }
+                              animate={{ opacity: 1, x: left, y: top, scale: 1 }}
+                              exit={
+                                prefersReducedMotion
+                                  ? { opacity: 0 }
+                                  : {
+                                      opacity: 0,
+                                      x: pt.parent ? pt.parent.y - NODE_W / 2 : left,
+                                      y: pt.parent ? pt.parent.x - NODE_H / 2 : top,
+                                      scale: 0.72,
+                                    }
+                              }
+                              transition={
+                                prefersReducedMotion
+                                  ? REDUCED_FADE_TRANSITION
+                                  : SUBTREE_SPRING
+                              }
+                              style={{ transformOrigin: `${NODE_W / 2}px ${NODE_H / 2}px` }}
+                            >
+                              <foreignObject
+                                width={NODE_W}
+                                height={NODE_H}
+                                className="overflow-visible"
+                              >
+                                <div className="relative h-full w-full">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedNodeId(d.id)}
+                                    className={`flex h-full w-full cursor-pointer flex-col justify-between rounded-xl border px-3 py-2 text-left transition-shadow focus-visible:ring-2 focus-visible:ring-[#0F766E] focus-visible:outline-none ${
+                                      selected
+                                        ? `${accent.border} bg-white shadow-md dark:bg-[#232320]`
+                                        : 'border-[#E5E3DC] bg-white/95 hover:shadow-xs dark:border-[#2F2F2C] dark:bg-[#1B1B19]/95'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10px] font-semibold ${accent.text}`}
+                                      >
+                                        <NodeGlyph nodeType={d.nodeType} />
+                                        <span className="truncate">
+                                          {getRoleLabel(d.nodeType)}
+                                        </span>
+                                      </span>
+                                      <span className="font-code text-[10px] tabular-nums text-[#6B6A65] dark:text-[#A1A09A]">
+                                        D{pt.depth}
+                                      </span>
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                                        {d.title}
+                                      </p>
+                                      <p className="truncate text-[10px] text-[#6B6A65] dark:text-[#A1A09A]">
+                                        {d.subtitle}
+                                      </p>
+                                    </div>
+                                  </button>
+
+                                  {hasChildren && (
+                                    <motion.button
+                                      type="button"
+                                      whileHover={prefersReducedMotion ? undefined : { scale: 1.12 }}
+                                      whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setCollapsedIds((prev) => {
+                                          const next = new Set(prev);
+                                          if (next.has(d.id)) next.delete(d.id);
+                                          else next.add(d.id);
+                                          return next;
+                                        });
+                                      }}
+                                      aria-label={
+                                        collapsed
+                                          ? `Expand ${d.title}`
+                                          : `Collapse ${d.title}`
+                                      }
+                                      className="absolute top-1/2 -right-3 flex h-6 min-w-[24px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-[#D5D1C8] bg-[#FAF9F5] px-1 font-code text-[10px] font-semibold tabular-nums text-[#52524E] dark:border-[#3E3E38] dark:bg-[#232320] dark:text-[#D1CFC7]"
+                                    >
+                                      {collapsed ? `+${hiddenCount}` : '−'}
+                                    </motion.button>
+                                  )}
+                                </div>
+                              </foreignObject>
+                            </motion.g>
+                          );
+                        })}
+                      </AnimatePresence>
+                    </g>
+                  </g>
+                </svg>
+
+                {/* Floating Accessible Zoom Controls */}
+                <div
+                  role="toolbar"
+                  aria-label="Tree zoom controls"
+                  data-node-interactive="true"
+                  className="absolute right-3 bottom-3 z-10 flex flex-col items-center gap-1 rounded-xl border border-[#E5E3DC] bg-white/92 p-1 shadow-md backdrop-blur-md dark:border-[#2F2F2C] dark:bg-[#1B1B19]/92"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleZoomBy(1.22)}
+                    disabled={zoomTransform.k >= 1.88}
+                    aria-label="Zoom in"
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#18181B] hover:bg-[#F3F1EC] disabled:opacity-40 dark:text-[#F4F3EE] dark:hover:bg-[#2A2A26]"
+                  >
+                    <ZoomIn className="h-4 w-4" />
+                  </button>
+                  <span className="font-code text-[10px] font-semibold tabular-nums text-[#6B6A65] dark:text-[#A1A09A]">
+                    {Math.round(zoomTransform.k * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleZoomBy(0.82)}
+                    disabled={zoomTransform.k <= 0.42}
+                    aria-label="Zoom out"
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#18181B] hover:bg-[#F3F1EC] disabled:opacity-40 dark:text-[#F4F3EE] dark:hover:bg-[#2A2A26]"
+                  >
+                    <ZoomOut className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFitTree}
+                    aria-label="Fit tree to view"
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#52524E] hover:bg-[#F3F1EC] dark:text-[#A1A09A] dark:hover:bg-[#2A2A26]"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetView}
+                    aria-label="Reset pan and zoom"
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#52524E] hover:bg-[#F3F1EC] dark:text-[#A1A09A] dark:hover:bg-[#2A2A26]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Compact Node Detail Rail */}
-            <div className="flex flex-col justify-between gap-4 p-5">
-              <div className="space-y-2.5">
-                <p
-                  className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                    getRoleAccent(selectedNode.nodeType).text
-                  }`}
-                >
-                  <NodeGlyph nodeType={selectedNode.nodeType} />
-                  <span>{getRoleLabel(selectedNode.nodeType)}</span>
-                </p>
-                <h3 className="font-headline text-base font-semibold leading-snug text-[#18181B] dark:text-[#F4F3EE]">
-                  {selectedNode.title}
-                </h3>
-                <p className="text-xs leading-relaxed text-[#6B6A65] dark:text-[#A1A09A]">
-                  {selectedNode.subtitle}
-                </p>
-                {selectedNode.reference && (
-                  <p className="pt-1 font-code text-[11px] font-semibold text-[#18181B] dark:text-[#F4F3EE]">
-                    {selectedNode.reference}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDossierQuery(
-                      selectedNode.nodeType === 'narrator' ||
-                        selectedNode.nodeType === 'source'
-                        ? selectedNode.reference || selectedNode.title
-                        : chain.citationRef || selectedNode.title,
-                    );
-                    setDossierOpen(true);
-                  }}
-                  className="mt-2 inline-flex min-h-[34px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#3953BD]/40 bg-[#3953BD]/8 px-3 py-1.5 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/15 dark:border-[#B9C3FF]/40 dark:bg-[#3953BD]/20 dark:text-[#B9C3FF]"
-                >
-                  <BookOpenCheck className="h-3.5 w-3.5" />
-                  <span>Inspect Bio &amp; Parallels</span>
-                </button>
-              </div>
+            {activeGraphTab === 'isnad' && selectedIsnadNode ? (
+              <div className="flex flex-col justify-between gap-4 p-5">
+                <div className="space-y-2.5">
+                  <IsnadVerificationBadge
+                    tier={selectedIsnadNode.tier}
+                    reliabilityLabel={selectedIsnadNode.gradeLabel}
+                    provenance="curated"
+                    isPending={selectedIsnadNode.provenance === 'custom'}
+                    verdictCount={selectedIsnadNode.narratorRecord?.verdicts.length ?? 0}
+                    teacherCount={isnadNeighbors.upstream.length}
+                    studentCount={isnadNeighbors.downstream.length}
+                    checkedAt={citationObject.checkedAt ?? undefined}
+                  />
 
-              <div className="border-t border-[#E5E3DC] pt-4 dark:border-[#2F2F2C]">
-                <p className="mb-2 text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
-                  Full recorded chain
-                </p>
-                <ol className="space-y-1.5 text-xs text-[#52524E] dark:text-[#C5C3BC]">
-                  {chain.attributionChain.map((entry, idx) => (
-                    <li key={`${entry}-${idx}`} className="flex items-start gap-2">
-                      <span className="font-code text-[10px] tabular-nums text-[#8D8B84]">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
-                      <span className="leading-snug">{entry}</span>
-                    </li>
-                  ))}
-                </ol>
+                  <div className="space-y-1 pt-0.5">
+                    {selectedIsnadNode.arabicName && (
+                      <p
+                        dir="rtl"
+                        className="font-arabic text-lg leading-relaxed text-[#18181B] dark:text-[#F4F3EE]"
+                      >
+                        {selectedIsnadNode.arabicName}
+                      </p>
+                    )}
+                    <h3 className="font-headline text-base font-semibold leading-snug text-[#18181B] dark:text-[#F4F3EE]">
+                      {selectedIsnadNode.fullName}
+                    </h3>
+                    <p className="text-xs font-medium text-[#52524E] dark:text-[#C5C3BC]">
+                      {selectedIsnadNode.tabaqahLabel}
+                    </p>
+                  </div>
+
+                  {(selectedIsnadNode.lifespanAH ||
+                    selectedIsnadNode.lifespanCE ||
+                    selectedIsnadNode.region) && (
+                    <dl className="grid grid-cols-1 gap-1.5 border-t border-[#E5E3DC] pt-2.5 text-[11px] dark:border-[#2F2F2C]">
+                      {(selectedIsnadNode.lifespanAH || selectedIsnadNode.lifespanCE) && (
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-[#6B6A65] dark:text-[#A1A09A]">Era</dt>
+                          <dd className="font-code tabular-nums text-[#18181B] dark:text-[#F4F3EE]">
+                            {[selectedIsnadNode.lifespanAH, selectedIsnadNode.lifespanCE]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </dd>
+                        </div>
+                      )}
+                      {selectedIsnadNode.region && (
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-[#6B6A65] dark:text-[#A1A09A]">Region</dt>
+                          <dd className="text-[#18181B] dark:text-[#F4F3EE]">
+                            {selectedIsnadNode.region}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
+
+                  {selectedIsnadNode.provenance === 'custom' && (
+                    <p className="rounded-lg border border-amber-500/35 bg-amber-500/8 p-2.5 text-[11px] leading-relaxed text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300">
+                      This entry came from the reel’s custom attribution chain and is not yet
+                      matched in the curated classical catalog. No classical dates or grades
+                      have been inferred.
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenIsnadBiography(selectedIsnadNode)}
+                    className="mt-2 inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#3953BD]/40 bg-[#3953BD]/8 px-3 py-1.5 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/15 focus-visible:ring-2 focus-visible:ring-[#3953BD] focus-visible:outline-none dark:border-[#B9C3FF]/40 dark:bg-[#3953BD]/20 dark:text-[#B9C3FF]"
+                  >
+                    <BookOpenCheck className="h-3.5 w-3.5" />
+                    <span>Open Full Biography &amp; Parallels</span>
+                  </button>
+                </div>
+
+                <div className="space-y-3 border-t border-[#E5E3DC] pt-3.5 dark:border-[#2F2F2C]">
+                  {isnadNeighbors.upstream.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
+                        Transmitted from (upstream)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {isnadNeighbors.upstream.map((up) => (
+                          <button
+                            key={up.id}
+                            type="button"
+                            onClick={() => setSelectedIsnadNodeId(up.id)}
+                            className="cursor-pointer rounded-md border border-[#E5E3DC] bg-[#FAF9F5] px-2 py-1 text-[11px] font-medium text-[#18181B] transition hover:border-[#0F766E] hover:text-[#0F766E] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE] dark:hover:border-[#34D399] dark:hover:text-[#34D399]"
+                          >
+                            {up.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {isnadNeighbors.downstream.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
+                        Transmitted to (downstream)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {isnadNeighbors.downstream.map((down) => (
+                          <button
+                            key={down.id}
+                            type="button"
+                            onClick={() => setSelectedIsnadNodeId(down.id)}
+                            className="cursor-pointer rounded-md border border-[#E5E3DC] bg-[#FAF9F5] px-2 py-1 text-[11px] font-medium text-[#18181B] transition hover:border-[#0F766E] hover:text-[#0F766E] dark:border-[#2F2F2C] dark:bg-[#141413] dark:text-[#F4F3EE] dark:hover:border-[#34D399] dark:hover:text-[#34D399]"
+                          >
+                            {down.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B6A65] dark:text-[#A1A09A]">
+                    <span>Chain grade</span>
+                    <span className="truncate font-medium text-[#18181B] dark:text-[#F4F3EE]">
+                      {isnadGraph.summaryGrade}
+                    </span>
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-col justify-between gap-4 p-5">
+                <div className="space-y-2.5">
+                  <p
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                      getRoleAccent(selectedNode.nodeType).text
+                    }`}
+                  >
+                    <NodeGlyph nodeType={selectedNode.nodeType} />
+                    <span>{getRoleLabel(selectedNode.nodeType)}</span>
+                  </p>
+                  <h3 className="font-headline text-base font-semibold leading-snug text-[#18181B] dark:text-[#F4F3EE]">
+                    {selectedNode.title}
+                  </h3>
+                  <p className="text-xs leading-relaxed text-[#6B6A65] dark:text-[#A1A09A]">
+                    {selectedNode.subtitle}
+                  </p>
+                  {selectedNode.reference && (
+                    <p className="pt-1 font-code text-[11px] font-semibold text-[#18181B] dark:text-[#F4F3EE]">
+                      {selectedNode.reference}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDossierQuery(
+                        selectedNode.nodeType === 'narrator' ||
+                          selectedNode.nodeType === 'source'
+                          ? selectedNode.reference || selectedNode.title
+                          : chain.citationRef || selectedNode.title,
+                      );
+                      setDossierOpen(true);
+                    }}
+                    className="mt-2 inline-flex min-h-[34px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#3953BD]/40 bg-[#3953BD]/8 px-3 py-1.5 text-xs font-semibold text-[#3953BD] transition hover:bg-[#3953BD]/15 dark:border-[#B9C3FF]/40 dark:bg-[#3953BD]/20 dark:text-[#B9C3FF]"
+                  >
+                    <BookOpenCheck className="h-3.5 w-3.5" />
+                    <span>Inspect Bio &amp; Parallels</span>
+                  </button>
+                </div>
+
+                <div className="border-t border-[#E5E3DC] pt-4 dark:border-[#2F2F2C]">
+                  <p className="mb-2 text-[11px] font-medium text-[#6B6A65] dark:text-[#A1A09A]">
+                    Full recorded chain
+                  </p>
+                  <ol className="space-y-1.5 text-xs text-[#52524E] dark:text-[#C5C3BC]">
+                    {chain.attributionChain.map((entry, idx) => (
+                      <li key={`${entry}-${idx}`} className="flex items-start gap-2">
+                        <span className="font-code text-[10px] tabular-nums text-[#8D8B84]">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="leading-snug">{entry}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       </main>
